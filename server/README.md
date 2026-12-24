@@ -34,3 +34,5 @@ location /games/rager/play/ { alias /var/www/games/rager/play/; add_header Cache
 Turn on gzip for `application/wasm`: it cuts the first load from about 34 MB to 11 MB.
 
 Put the relay block above first. It must be served over https, or phones will not install the game to the home screen.
+
+The loading screen is ours: in the Web export preset, set the custom HTML shell to `res://web/shell.html`. The truck moves as the download arrives. The still picture for phones is `icons/splash.png`.

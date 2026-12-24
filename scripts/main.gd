@@ -108,6 +108,7 @@ var _golden_pal := {}
 var _golden_at := -1.0
 var stars: Array[bool] = [false, false, false] # finish, boss, hearts
 var on_web := OS.has_feature("web")
+var intro := 0.0 # seconds left of the start-up drive
 var safe_top := 0.0 # height of a phone's camera cut-out
 var slipstream_active := false
 var regen_active := false
@@ -184,6 +185,8 @@ func _ready() -> void:
 	_read_safe_area()
 	_update_layout_metrics()
 	_seed_roadside()
+	if get_tree().current_scene == self and not on_web: # the web page has its own, while it downloads
+		intro = INTRO_TIME
 	queue_redraw()
 
 func _vp() -> Vector2:
@@ -558,6 +561,9 @@ func _notification(what: int) -> void:
 				_go_home()
 
 func _input(event: InputEvent) -> void:
+	if intro > 0.0 and event is InputEventScreenTouch and event.pressed:
+		intro = minf(intro, INTRO_LIFT) # tap to skip
+		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
@@ -660,6 +666,7 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 
 func _process(delta: float) -> void:
 	_tick_done = false
+	intro = maxf(0.0, intro - minf(delta, MAX_STEP))
 	_tick(delta)
 	_check_health(delta)
 	queue_redraw()
@@ -2041,6 +2048,8 @@ func _draw() -> void:
 		_draw_boss_intro_modal()
 	elif state == State.TITLE:
 		_draw_title_overlay(pal)
+		if intro > 0.0:
+			_draw_intro()
 	elif state == State.LOBBY:
 		duel.draw_lobby()
 	elif state == State.MAP:
@@ -2881,6 +2890,7 @@ func _draw_top_bar_hud() -> void:
 
 const INK := Color("#1a2340")
 const INK_SOFT := Color("#2d3a5f")
+const SPLASH_SAND := Color("#f1d59a")
 const CREAM := Color("#fff3d6")
 const CORAL := Color("#ff6b4a")
 const SUN := Color("#ffc94d")
@@ -2961,15 +2971,44 @@ func _draw_level_stars(cx: float, cy: float, count: int, r: float) -> void:
 	for i in 3:
 		_draw_star(cx + float(i - 1) * r * 2.5, cy, r, i < count)
 
-func _draw_title_overlay(_pal: Dictionary) -> void:
-	var cy := _vp().y * 0.5
-	var ty := cy - 392.0
+func _draw_wordmark(ty: float) -> void:
 	for line: Array in [["ROAD", 0.0], ["RAGER", 80.0]]:
 		var word: String = line[0]
 		var at := Vector2((W - (float(word.length()) * 8.0 - 1.0) * 10.0) * 0.5, ty + float(line[1]))
 		for d: Vector2 in [Vector2(-5, 0), Vector2(5, 0), Vector2(0, -5), Vector2(0, 5), Vector2(-5, 10), Vector2(5, 10), Vector2(0, 14)]:
 			letters.put(self, at + d, word, 10.0, INK)
 		letters.put_striped(self, at, word, 10.0, SUNSET)
+
+# Start-up: the truck drives across, then the screen lifts away. The still part is also the
+# boot picture (icons/splash.png, made by tools/draw_splash.gd), so one runs into the other.
+const INTRO_TIME := 1.5
+const INTRO_LIFT := 0.25
+
+func _draw_intro() -> void:
+	var lift := 1.0 - clampf(intro / INTRO_LIFT, 0.0, 1.0)
+	var top := -_vp().y * lift * lift
+	_draw_splash(top)
+	var gone := clampf((INTRO_TIME - intro) / (INTRO_TIME - INTRO_LIFT), 0.0, 1.0)
+	_draw_splash_truck(lerpf(-_ox() - 80.0, W + _ox() + 80.0, gone), top)
+
+func _draw_splash(top: float) -> void:
+	var full := _full_rect()
+	var cy := _vp().y * 0.5 + top
+	draw_rect(Rect2(full.position + Vector2(0.0, top), full.size), SPLASH_SAND)
+	_draw_wordmark(cy - 200.0)
+	draw_rect(Rect2(full.position.x, cy + 30.0, full.size.x, 120.0), INK)
+	draw_rect(Rect2(full.position.x, cy + 36.0, full.size.x, 108.0), Color("#434853"))
+	for i in range(floori(full.position.x / 60.0) - 1, ceili(full.end.x / 60.0) + 1):
+		draw_rect(Rect2(float(i) * 60.0 + 15.0, cy + 88.0, 30.0, 4.0), CREAM)
+
+func _draw_splash_truck(x: float, top: float) -> void:
+	var car: Dictionary = GameData.CARS["volt_hatch"]
+	_draw_car_shape(x, _vp().y * 0.5 + top + 90.0, 60.0, 108.0, car["body_color"], car["accent_color"], PI * 0.5, true, true, "cyber", true)
+	_set_ui_transform()
+
+func _draw_title_overlay(_pal: Dictionary) -> void:
+	var cy := _vp().y * 0.5
+	_draw_wordmark(cy - 392.0)
 
 	if on_web:
 		var way := Rect2(0.0, safe_top, 72.0, 68.0) # small to look at, easy to hit

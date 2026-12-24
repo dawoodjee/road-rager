@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>$GODOT_PROJECT_NAME</title>
+		<!-- Our own loading screen. In the Web export preset, set the custom HTML shell to res://web/shell.html -->
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: white;
+	background-color: #f1d59a;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status {
+	--u: min(calc(100vw / 540), calc(100vh / 960)); /* one dot of the game's 540 x 960 screen */
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	background-color: #f1d59a;
+	visibility: hidden;
+}
+
+#wordmark {
+	position: absolute;
+	top: calc(50% - 210 * var(--u));
+	left: calc(50% - 215 * var(--u));
+	width: calc(430 * var(--u));
+	height: calc(190 * var(--u));
+	background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAA1wAAAF8CAYAAADb1rrbAAAAAXNSR0IArs4c6QAADAtJREFUeJzt2TFuXdUWgGHuk2kiIRoq3y4u0jIBFDONiBEwCcQkGAHKBBhAjDIB2hQXyYVdpIuQIqVAfi1I79lCXn/OJuf7BrC0z9n7bvvXOXzGJ+384vJu6zXQuT1dHbZew8fkPK9lb+dv2t7O897Oy972d3V7O3+s5T9bLwAAAOBTJbgAAAAiggsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgcth6Afzd+cXl3eS8m99+mhzHYo5ffz867/Z0NXonOM+fttXP3zTn+XFWPy/299O2+vnj0+YLFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQOSw9QL4u/OLy7vJeTe/vpgcN+74/OXWS/io9rYfe3ve1dmPx9nb+9vb807z/h5nb+/v9nTlf/JPmC9cAAAAEcEFAAAQEVwAAAARwQUAABARXAAAABHBBQAAEBFcAAAAEcEFAAAQEVwAAAARwQUAABARXAAAABHBBQAAEBFcAAAAEcEFAAAQEVwAAAARwQUAABARXAAAABHBBQAAEBFcAAAAkbOtF0Ds5petV8Bf7W0/9va8q9vZfty8/GJ44Oz7O774Y3TetOPzl6Pzpvdjet74fuzs9zZtf+fv8m5y3u3p6jA5j8fxhQsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACBytvUCiL35c+sV/Kvd/PBkduDe9mNnz3t7ujpMzju/uLybnLe3/djd865ub/uxs+d1/8H/5wsXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABA5GzrBRA7bb2A+91892TrJdxv+P0df34/O3B1i5+/3dnbfiz+vMvff9MW349xe3ve1dkPNuQLFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQORs6wXQ+nD9+dZLuNfT1+9G5/3+zZej86ZNr2/6/U1b/fxNO7+4vNt6DffZ236s/ryr/36nrX4/T1v9/E2bvv+mz8uH69Fxu/v98ji+cAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAETOtl4Areu3X229hAe8G5329PXsvFfPLkbnTXv1bHZ/v31zGp23+n5Mv7/VXb+dnTd9Xqbt7f5b3d72Y/XnXf3+29t9dXu6Omy9Bjq+cAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQOWy/gIecXl3dbrwEAVnd7uhr9m+7vL1CZvq9W5wsXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABA5DA98Pzi8m5y3s1vP02OYzHHr78fnXd7uho909Pnedrefh/T54XH2dv5W93078P+8k84f/wTq///N80XLgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgMhheuD5xeXd5LybX19Mjht3fP5y6yV8VPbjcfb2/vb2vLenq9E71X3KlpwXtuT8rWVv+zH999wXLgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgMjZ1gt40M0vW6+Av9rZfty8/GJ44Oz7O774Y3TetOPzl6Pzpvdjet7xxeXd5Dznj03t7L5nMc7fWuzHo/jCBQAAEBFcAAAAEcEFAAAQEVwAAAARwQUAABARXAAAABHBBQAAEBFcAAAAEcEFAAAQEVwAAAARwQUAABARXAAAABHBBQAAEBFcAAAAEcEFAAAQEVwAAAARwQUAABARXAAAABHBBQAAEDnbegEPevPn1iv4V7v54cnswL3tx96ed3V724+9Pe+w8ftvcccf388OXPz87W1/p42fl2mLn7/V+f9vLb5wAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARM62XsCDTlsv4H433z3Zegn3G35/x5/fzw5cnfO3lsX3Y9zennfY8cfZ+8rvbS27+3u0N4ufv+XvA///LcUXLgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgMjZ1gt4yIfrz7dewr2evn43Ou/3b74cnTdten3T72/a3s7f6lb/fUw7/vx+dN70+3MffNr29rysZfXz5/+/x5l+f7enq8PowGG+cAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAETOtl7AQ67ffrX1Eh7wbnTa09ez8149uxidN+3Vs9n9/fbNaXTe3s7f6uzH46x+v0zfB9Ou3269gofM7u/qv7fVz8ve+Pv7OKvfz9PG///77LO7yXm3p6vD5DxfuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACAiuAAAACKCCwAAICK4AAAAIoILAAAgIrgAAAAiggsAACAiuAAAACKH6YHnF5d30zOBj+P2dDV6J7gPHsd+AMDHN/331xcuAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAiOACAACICC4AAICI4AIAAIgILgAAgIjgAgAAiAguAACAyGHrBTzk/OLybus13Of2dLX0O1z9/U2b3o/V39/q52+a/VjL6vuxN3u7/1jL3s7f6vf96u9v2ur74QsXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAABARHABAABEBBcAAEBEcAEAAEQEFwAAQERwAQAARAQXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D/9FxNjsyEq1ecSAAAAAElFTkSuQmCC) center / 100% 100% no-repeat;
+	image-rendering: pixelated;
+}
+
+#road {
+	position: absolute;
+	top: calc(50% + 30 * var(--u));
+	left: 0;
+	right: 0;
+	height: calc(108 * var(--u));
+	border: solid #1a2340;
+	border-width: calc(6 * var(--u)) 0;
+	background: #434853;
+	overflow: hidden;
+}
+
+#dashes {
+	position: absolute;
+	top: calc(52 * var(--u));
+	left: 0;
+	right: calc(-60 * var(--u));
+	height: calc(4 * var(--u));
+	background: repeating-linear-gradient(90deg, #fff3d6 0 calc(30 * var(--u)), transparent 0 calc(60 * var(--u)));
+	animation: roll 0.6s linear infinite;
+}
+
+#drive {
+	position: absolute;
+	inset: 0;
+}
+
+#truck {
+	position: absolute;
+	top: calc(16 * var(--u));
+	left: 0;
+	width: calc(124 * var(--u));
+	height: calc(76 * var(--u));
+	background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPgAAACYCAYAAADJJSRRAAAAAXNSR0IArs4c6QAABYxJREFUeJzt3M2LVWUcwPGfMWLlInTjRkhRI1yJpIUkCkG2iRZl4sZlGze16K9oURtdBBK0id5WbbKVIkSNqbNqk5FBEW6EIF/CoBZ2x+vMOTP35ZznnPu7nw+I1zPH85wZzvd5ztx7ZyIAAAAAAAAAAAAAoBUbuj6Bp7bt/bfN4/9588fOP0f6K/v1t9Dl4BER/9y/0/UpMMeyX3+dzi6bt+5odfYcuH3rhlWcVebh+uts4FJf3AGRM2xerr/WBy39hYQ+She4sGG10qE3PpiwYX2lQm9skLqwv7/8bVNDQO9t2lj9wtS+fQdXbSsR+dQD1IV94dLFiIh44vGN0w4BvVUXdJWqyCPaDX3iA68X9jCRk8U4QdcpuZo3Hngdt+rMoiaCrlJqNX+siYNUrdor3b13v4mhoFWbNi488qctS0uLsbS0uGp7009SN/4Z/LZ/9yP/3n71+vLju/fuu12nN54/cCgiojK0UpaWFlet5oPIm1jNJw382KQDipzSBiH31WCCqQp92sjHDXzisId9/NG5yu3HT55afmwSYFx9D3k9dav5NJGPGngjYa/n808+Hmm/4YlgwIQwP2Y95DqLW7bGh78+/Jb2rad3r7H3aNYLvEjY4xplIqiaBIaZEPova8gl1QXey7AjIn75+aeIiNi5a8+a+zUxCaxkUmiHkNtTFXhv427auJPAuC/1mRAe1XXIz738+vLjH775ssMzKafz3+hS0qir/7BpnheY1wmhq5CHA+aBuQq8TU18SzDJm4G6nBRKhizeyQh8DJPcAQxr43mBEncJbYcs3vYIvGfWmgTOnK1+/0CTjr76ZkREXPjqs8aOKeDuCLyQaVb/L06cjoiIbSdOx80j+xs9r2mJt98EzpoEPNsa+WkychL37BM4JCZwSEzgkJjAITGBQ2JeJmPmzMsPijRB4NQS0uxziw6JCRwSEzgkJnBITOCQmMAhMYFDYgKHxAQOiQkcEhM4JCZwSEzgkJjAITGBQ2ICh8QEDokJHBITOCQmcEhM4JCYwCExgUNiAofEBA6JCRwSEzgkJnBITOCQmMAhMYFDYgKHxBa6PgHo2l93/u76FB7Y0vwhreCQmMAhMYFDYgKHxAQOiQkcEhM4JCZwSEzgkJjAITGBQ2ICh8QEDokJHBITOCQmcEhM4JCYwCExgUNiAofEBA6JCRwSEzgkJnBITOCQmMAhMYFDYgKHxAQOiQkcEhM4JCZwSEzgkJjAITGBQ2ICh8QEDokJHBITOCQmcEhM4JDYQtcnMC927toz8f9949MzERFx5uy5pk6HOSHwnjl+8tREHxvVtSuLI+332ksHlh+/8/a7U49LNwQ+hmlW4YhmAl1p1GCn8f4H71VuF37/CbwhJVfXvhB+/81V4JOswNOEO2vBNkX4/TFXga80brzzGmxThF/ezAU+6iq8XrzXriwKtieE356ZCzyiOt6VsYp39gl/er0KfDjctQIV73zLGv7e3/+IFw8dbvSYnQS++5lnK7cLl2nMevhVcd++dWPDNMcsHriIKa3v4det2tPGHdFC4NuvXq/9mLjpk0H4lxe/W9524OALRc+hjVV7WCOBHz18ZN19xM0sGI49or3g21y1hzW+gl+4dHHVNnEzq9oIvu1Ve1jVQY+Nc4DNW3d8XbV9ELq4yWyc4Eut2sOmDnygLvS6Jzggo7rgS67awxoLfKAudOChEnFHtBD4gNBhtVJhD7QW+IDQoXzYA60HXqd0+Ldv3Xil5Hj0WwfXXyeBd/ZLF0sGJ25WKnz9dRJ3RPUKHlFoFY9ofyYVN2spcP11FndE/Rtdzv//d+uhL2x8su0hoFb262/U2aXYig4z5vz6u3Rn3NsHocNDvY47YvzAB4Tevd5fXAAAAAAAAAAATfoPVT58f0idnDoAAAAASUVORK5CYII=) center / 100% 100% no-repeat;
+	animation: bounce 0.36s steps(2) infinite;
+}
+
+@keyframes roll { to { transform: translateX(calc(-60 * var(--u))); } }
+@keyframes bounce { to { transform: translateY(calc(2 * var(--u))); } }
+@media (prefers-reduced-motion: reduce) { #dashes, #truck { animation: none; } }
+
+#status-notice {
+	display: none;
+	position: absolute;
+	left: 1rem;
+	right: 1rem;
+	bottom: 8%;
+	padding: 1rem;
+	background: #1a2340;
+	color: #fff3d6;
+	font: 1rem/1.4 system-ui, sans-serif;
+	text-align: center;
+}
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			Your browser does not support JavaScript.
+		</noscript>
+
+		<div id="status" role="progressbar" aria-label="Loading Road Rager" aria-valuemin="0" aria-valuemax="100">
+			<div id="wordmark"></div>
+			<div id="road"><div id="dashes"></div><div id="drive"><div id="truck"></div></div></div>
+			<div id="status-notice"></div>
+		</div>
+
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const drive = document.getElementById('drive');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	// The truck's place on the road is how much has arrived. The browser moves it by itself, so it keeps
+	// rolling while the engine unpacks.
+	let far = 0;
+	function move(to, how) {
+		if (to > far) {
+			far = to;
+			drive.style.transition = 'transform ' + how;
+			drive.style.transform = 'translateX(' + to + '%)';
+		}
+	}
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			initializing = false;
+			move(118, '0.45s ease-in'); // off the screen, then the game
+			setTimeout(() => statusOverlay.remove(), 450);
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(/fetch|network|load/i.test(err.message) ? 'The game could not download.\nCheck your internet and reload the page.' : err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('An unknown error occurred.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			// There's a chance that installing the service worker would fix the issue
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				// For some reason, `getRegistration()` can stall
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				// Reload if there was no error.
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			// Display the message as usual
+			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusOverlay.setAttribute('aria-valuenow', Math.round(100 * Math.min(1, current / total)));
+					if (current < total) {
+						move(4 + 62 * current / total, '0.8s linear');
+					} else {
+						move(78, '9s cubic-bezier(0.1, 0.6, 0.3, 1)');
+					}
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
