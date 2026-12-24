@@ -51,20 +51,20 @@ body {
 	top: calc(50% + 30 * var(--u));
 	left: 0;
 	right: 0;
-	height: calc(108 * var(--u));
+	height: calc(42 * var(--u));
 	border: solid #1a2340;
-	border-width: calc(6 * var(--u)) 0;
+	border-width: calc(3 * var(--u)) 0;
 	background: #434853;
 	overflow: hidden;
 }
 
 #dashes {
 	position: absolute;
-	top: calc(52 * var(--u));
+	top: calc(20 * var(--u));
 	left: 0;
-	right: calc(-60 * var(--u));
-	height: calc(4 * var(--u));
-	background: repeating-linear-gradient(90deg, #fff3d6 0 calc(30 * var(--u)), transparent 0 calc(60 * var(--u)));
+	right: calc(-30 * var(--u));
+	height: calc(2 * var(--u));
+	background: repeating-linear-gradient(90deg, #fff3d6 0 calc(14 * var(--u)), transparent 0 calc(30 * var(--u)));
 	animation: roll 0.6s linear infinite;
 }
 
@@ -75,17 +75,27 @@ body {
 
 #truck {
 	position: absolute;
-	top: calc(16 * var(--u));
+	top: calc(7.5 * var(--u));
 	left: 0;
-	width: calc(124 * var(--u));
-	height: calc(76 * var(--u));
+	width: calc(44 * var(--u));
+	height: calc(27 * var(--u));
 	background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPgAAACYCAYAAADJJSRRAAAAAXNSR0IArs4c6QAABYxJREFUeJzt3M2LVWUcwPGfMWLlInTjRkhRI1yJpIUkCkG2iRZl4sZlGze16K9oURtdBBK0id5WbbKVIkSNqbNqk5FBEW6EIF/CoBZ2x+vMOTP35ZznnPu7nw+I1zPH85wZzvd5ztx7ZyIAAAAAAAAAAAAAoBUbuj6Bp7bt/bfN4/9588fOP0f6K/v1t9Dl4BER/9y/0/UpMMeyX3+dzi6bt+5odfYcuH3rhlWcVebh+uts4FJf3AGRM2xerr/WBy39hYQ+She4sGG10qE3PpiwYX2lQm9skLqwv7/8bVNDQO9t2lj9wtS+fQdXbSsR+dQD1IV94dLFiIh44vGN0w4BvVUXdJWqyCPaDX3iA68X9jCRk8U4QdcpuZo3Hngdt+rMoiaCrlJqNX+siYNUrdor3b13v4mhoFWbNi488qctS0uLsbS0uGp7009SN/4Z/LZ/9yP/3n71+vLju/fuu12nN54/cCgiojK0UpaWFlet5oPIm1jNJw382KQDipzSBiH31WCCqQp92sjHDXzisId9/NG5yu3HT55afmwSYFx9D3k9dav5NJGPGngjYa/n808+Hmm/4YlgwIQwP2Y95DqLW7bGh78+/Jb2rad3r7H3aNYLvEjY4xplIqiaBIaZEPova8gl1QXey7AjIn75+aeIiNi5a8+a+zUxCaxkUmiHkNtTFXhv427auJPAuC/1mRAe1XXIz738+vLjH775ssMzKafz3+hS0qir/7BpnheY1wmhq5CHA+aBuQq8TU18SzDJm4G6nBRKhizeyQh8DJPcAQxr43mBEncJbYcs3vYIvGfWmgTOnK1+/0CTjr76ZkREXPjqs8aOKeDuCLyQaVb/L06cjoiIbSdOx80j+xs9r2mJt98EzpoEPNsa+WkychL37BM4JCZwSEzgkJjAITGBQ2JeJmPmzMsPijRB4NQS0uxziw6JCRwSEzgkJnBITOCQmMAhMYFDYgKHxAQOiQkcEhM4JCZwSEzgkJjAITGBQ2ICh8QEDokJHBITOCQmcEhM4JCYwCExgUNiAofEBA6JCRwSEzgkJnBITOCQmMAhMYFDYgKHxBa6PgHo2l93/u76FB7Y0vwhreCQmMAhMYFDYgKHxAQOiQkcEhM4JCZwSEzgkJjAITGBQ2ICh8QEDokJHBITOCQmcEhM4JCYwCExgUNiAofEBA6JCRwSEzgkJnBITOCQmMAhMYFDYgKHxAQOiQkcEhM4JCZwSEzgkJjAITGBQ2ICh8QEDokJHBITOCQmcEhM4JDYQtcnMC927toz8f9949MzERFx5uy5pk6HOSHwnjl+8tREHxvVtSuLI+332ksHlh+/8/a7U49LNwQ+hmlW4YhmAl1p1GCn8f4H71VuF37/CbwhJVfXvhB+/81V4JOswNOEO2vBNkX4/TFXga80brzzGmxThF/ezAU+6iq8XrzXriwKtieE356ZCzyiOt6VsYp39gl/er0KfDjctQIV73zLGv7e3/+IFw8dbvSYnQS++5lnK7cLl2nMevhVcd++dWPDNMcsHriIKa3v4det2tPGHdFC4NuvXq/9mLjpk0H4lxe/W9524OALRc+hjVV7WCOBHz18ZN19xM0sGI49or3g21y1hzW+gl+4dHHVNnEzq9oIvu1Ve1jVQY+Nc4DNW3d8XbV9ELq4yWyc4Eut2sOmDnygLvS6Jzggo7rgS67awxoLfKAudOChEnFHtBD4gNBhtVJhD7QW+IDQoXzYA60HXqd0+Ldv3Xil5Hj0WwfXXyeBd/ZLF0sGJ25WKnz9dRJ3RPUKHlFoFY9ofyYVN2spcP11FndE/Rtdzv//d+uhL2x8su0hoFb262/U2aXYig4z5vz6u3Rn3NsHocNDvY47YvzAB4Tevd5fXAAAAAAAAAAATfoPVT58f0idnDoAAAAASUVORK5CYII=) center / 100% 100% no-repeat;
 	animation: bounce 0.36s steps(2) infinite;
 }
 
-@keyframes roll { to { transform: translateX(calc(-60 * var(--u))); } }
-@keyframes bounce { to { transform: translateY(calc(2 * var(--u))); } }
+@keyframes roll { to { transform: translateX(calc(-30 * var(--u))); } }
+@keyframes bounce { to { transform: translateY(calc(1 * var(--u))); } }
 @media (prefers-reduced-motion: reduce) { #dashes, #truck { animation: none; } }
+
+#version {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: calc(18 * var(--u));
+	color: #1a2340;
+	font: 700 12px/1 ui-monospace, Menlo, Consolas, monospace;
+	text-align: center;
+}
 
 #status-notice {
 	display: none;
@@ -114,6 +124,7 @@ body {
 		<div id="status" role="progressbar" aria-label="Loading Road Rager" aria-valuemin="0" aria-valuemax="100">
 			<div id="wordmark"></div>
 			<div id="road"><div id="dashes"></div><div id="drive"><div id="truck"></div></div></div>
+			<div id="version">v@VERSION@</div>
 			<div id="status-notice"></div>
 		</div>
 

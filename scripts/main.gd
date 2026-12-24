@@ -108,6 +108,7 @@ var _golden_pal := {}
 var _golden_at := -1.0
 var stars: Array[bool] = [false, false, false] # finish, boss, hearts
 var on_web := OS.has_feature("web")
+var car_scale := 1.0 # only for cars drawn on menus
 var intro := 0.0 # seconds left of the start-up drive
 var safe_top := 0.0 # height of a phone's camera cut-out
 var slipstream_active := false
@@ -2571,7 +2572,7 @@ func _draw_player() -> void:
 
 func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, accent: Color, rot: float, is_player: bool, is_ev: bool, shape := "sedan", in_screen_space := false, lights_on := false, brake_on := false, high_headlamp := false) -> void:
 	if in_screen_space:
-		draw_set_transform(Vector2(cx + _ox(), cy), rot, Vector2.ONE)
+		draw_set_transform(Vector2(cx + _ox(), cy), rot, Vector2.ONE * car_scale)
 	else:
 		_set_world_transform(Vector2(cx, cy), rot)
 	var hw := cw * 0.5
@@ -2989,22 +2990,28 @@ func _draw_intro() -> void:
 	var top := -_vp().y * lift * lift
 	_draw_splash(top)
 	var gone := clampf((INTRO_TIME - intro) / (INTRO_TIME - INTRO_LIFT), 0.0, 1.0)
-	_draw_splash_truck(lerpf(-_ox() - 80.0, W + _ox() + 80.0, gone), top)
+	_draw_splash_truck(lerpf(-_ox() - 40.0, W + _ox() + 40.0, gone), top)
+	_draw_version(top)
 
 func _draw_splash(top: float) -> void:
 	var full := _full_rect()
 	var cy := _vp().y * 0.5 + top
 	draw_rect(Rect2(full.position + Vector2(0.0, top), full.size), SPLASH_SAND)
 	_draw_wordmark(cy - 200.0)
-	draw_rect(Rect2(full.position.x, cy + 30.0, full.size.x, 120.0), INK)
-	draw_rect(Rect2(full.position.x, cy + 36.0, full.size.x, 108.0), Color("#434853"))
-	for i in range(floori(full.position.x / 60.0) - 1, ceili(full.end.x / 60.0) + 1):
-		draw_rect(Rect2(float(i) * 60.0 + 15.0, cy + 88.0, 30.0, 4.0), CREAM)
+	draw_rect(Rect2(full.position.x, cy + 30.0, full.size.x, 48.0), INK)
+	draw_rect(Rect2(full.position.x, cy + 33.0, full.size.x, 42.0), Color("#434853"))
+	for i in range(floori(full.position.x / 30.0) - 1, ceili(full.end.x / 30.0) + 1):
+		draw_rect(Rect2(float(i) * 30.0 + 8.0, cy + 53.0, 14.0, 2.0), CREAM)
 
 func _draw_splash_truck(x: float, top: float) -> void:
 	var car: Dictionary = GameData.CARS["volt_hatch"]
-	_draw_car_shape(x, _vp().y * 0.5 + top + 90.0, 60.0, 108.0, car["body_color"], car["accent_color"], PI * 0.5, true, true, "cyber", true)
+	car_scale = 0.36
+	_draw_car_shape(x, _vp().y * 0.5 + top + 54.0, 60.0, 108.0, car["body_color"], car["accent_color"], PI * 0.5, true, true, "cyber", true)
+	car_scale = 1.0
 	_set_ui_transform()
+
+func _draw_version(top := 0.0) -> void:
+	_say(Vector2(0.0, _vp().y - 28.0 + top), "V" + str(ProjectSettings.get_setting("application/config/version", "")), HORIZONTAL_ALIGNMENT_CENTER, W, 14, CREAM, true)
 
 func _draw_title_overlay(_pal: Dictionary) -> void:
 	var cy := _vp().y * 0.5
@@ -3062,6 +3069,7 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 		_draw_button("vs_open", Rect2(360.0, cy + 162.0, 124.0, 88.0), "2P", TEAL, CREAM, INK, 34)
 	_draw_sound_button(Rect2(56.0, cy + 274.0, 68.0, 60.0))
 	_say(Vector2(140.0, cy + 312.0), "BEST %06d" % int(save.data["best_score"]), HORIZONTAL_ALIGNMENT_CENTER, 344.0, 22, CREAM, true)
+	_draw_version()
 
 func _draw_sound_button(box: Rect2) -> void:
 	_draw_button("sound_toggle", box, "", INK_SOFT)
