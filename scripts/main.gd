@@ -2972,7 +2972,12 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 		letters.put_striped(self, at, word, 10.0, SUNSET)
 
 	if on_web:
-		_draw_button("leave", Rect2(12.0, safe_top + 10.0, 92.0, 48.0), "BACK", INK_SOFT, CREAM, INK, 18)
+		var way := Rect2(0.0, safe_top, 72.0, 68.0) # small to look at, easy to hit
+		tap_buttons["leave"] = way
+		for pass_i in 2: # a pixel arrow: dark edge first, then the arrow
+			for k in 5:
+				var dot := Rect2(way.position + Vector2(17.0 + absf(float(k) - 2.0) * 4.0, 18.0 + float(k) * 4.0), Vector2(7.0, 4.0))
+				draw_rect(dot.grow(2.0) if pass_i == 0 else dot, INK if pass_i == 0 else CREAM)
 
 	# Two cars on the road. Tap one.
 	for side in 2:
