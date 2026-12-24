@@ -24,32 +24,40 @@ func _initialize() -> void:
 	m.sfx.enabled = false
 	m.fx_rng.seed = 5
 	m._seed_roadside()
+	m.save.data["levels"] = "3323210"
+	m._pick_level(3)
 	await snap(m, "1_title")
+	m._pick_level(0)
+	m.state = m.State.MAP
+	await snap(m, "2_map")
 	m._start_run(5)
-	run_for(m, 1.6)
-	await snap(m, "2_hint_drag")
-	run_for(m, 3.6)
-	await snap(m, "3_hint_boost")
-	run_for(m, 8.0)
+	run_for(m, 4.0)
+	await snap(m, "3_race")
 	m._pause()
-	m._resume()
-	m._process(0.05)
-	await snap(m, "4_countdown")
-	m.style_mode = "SYNTH"
+	await snap(m, "4_pause")
+	m._pick_level(4)
 	m._start_run(8)
-	m.long_view_timer = 9.0
-	run_for(m, 6.0)
-	await snap(m, "5_night_drone")
-	m.style_mode = "VECTOR"
+	run_for(m, 9.0)
+	await snap(m, "5_rain")
+	m._pick_level(5)
 	m._start_run(6)
-	m.distance = 6000.0
+	m.distance = m.stage_len * m.boss_at
 	run_for(m, 0.5)
 	await snap(m, "6_boss_card")
 	run_for(m, 4.5)
 	await snap(m, "7_boss")
 	m.boss_defeated = true
 	m.hearts = 4.2
-	m.distance = 7499.9
-	run_for(m, 2.0)
+	m.distance = m.stage_len - 0.1
+	run_for(m, 6.0)
 	await snap(m, "8_win")
+	m._pick_level(3)
+	m._start_run(9)
+	run_for(m, 6.0)
+	m._take_damage(9.0)
+	run_for(m, 6.0)
+	await snap(m, "9_out")
+	m._go_home()
+	m.duel.open_lobby()
+	await snap(m, "10_lobby")
 	quit()

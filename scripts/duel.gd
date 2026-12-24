@@ -16,7 +16,7 @@ const NetLan := preload("res://scripts/net_lan.gd")
 const NetRelay := preload("res://scripts/net_relay.gd")
 const LobbyUI := preload("res://scripts/lobby_ui.gd")
 
-const SITE := "example.com/play-rager" # the playable web game. The landing page is /rager on the same host.
+const SITE := "example.com/games/play-rager" # the playable web game. The landing page sits beside it, at ../rager.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
 const PROTOCOL := 1
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.
@@ -261,7 +261,7 @@ func _send_start() -> void:
 	begin(race_seed, GO_DELAY)
 
 func begin(race_seed: int, delay: float) -> void:
-	m._start_run(race_seed * 2 + (0 if link.is_host else 1)) # own traffic differs, the road does not
+	m._start_run(race_seed * 2 + (0 if link.is_host else 1), true) # own traffic differs, the road does not
 	versus = true
 	phase = Phase.RACE
 	clock = -delay
@@ -834,8 +834,7 @@ func draw_progress(bx: float, top: float, bot: float) -> void:
 		var tip := Vector2(W_MID, m._hud_h() + 72.0 if up else m._vp().y - 34.0)
 		var d := -1.0 if up else 1.0
 		m.draw_colored_polygon(PackedVector2Array([tip + Vector2(-34.0, 9.0 * d), tip + Vector2(-46.0, -5.0 * d), tip + Vector2(-22.0, -5.0 * d)]), RIVAL_COLORS[rival_car])
-		m.draw_string_outline(ThemeDB.fallback_font, tip + Vector2(-14.0, 6.0), "%d M" % absi(gap), HORIZONTAL_ALIGNMENT_LEFT, 90.0, 17, 6, Color(0.04, 0.07, 0.12, 0.8))
-		m.draw_string(ThemeDB.fallback_font, tip + Vector2(-14.0, 6.0), "%d M" % absi(gap), HORIZONTAL_ALIGNMENT_LEFT, 90.0, 17, Color.WHITE)
+		m._say(tip + Vector2(-14.0, 6.0), "%d M" % absi(gap), HORIZONTAL_ALIGNMENT_LEFT, 130.0, 17, Color.WHITE, true)
 
 const W_MID := 270.0
 

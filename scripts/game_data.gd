@@ -206,6 +206,48 @@ const STYLES := {
 		"hud_text": Color("#fef08a"),
 		"lamp_glow": false,
 	},
+	"DAWN": {
+		"label": "DAWN",
+		"sand": Color("#f3d3b3"),
+		"sand_dune": Color("#e6bd9b"),
+		"sand_wet": Color("#c79a80"),
+		"water_shallow": Color("#bfe3dc"),
+		"ocean_mid": Color("#8fc7d4"),
+		"ocean_azure": Color("#6d9fc4"),
+		"ocean_deep": Color("#5a7fb0"),
+		"foam": Color("#fff6ee"),
+		"road": Color("#565464"),
+		"road_shoulder": Color("#444252"),
+		"lane": Color("#fff1e4"),
+		"palm_leaf": Color("#4f9a6b"),
+		"palm_dark": Color("#35704f"),
+		"palm_trunk": Color("#8a5f45"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(1.0, 0.86, 0.76, 0.4),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+	},
+	"RAIN": {
+		"label": "RAIN",
+		"sand": Color("#b9ab8b"),
+		"sand_dune": Color("#a59676"),
+		"sand_wet": Color("#857657"),
+		"water_shallow": Color("#8fb9b8"),
+		"ocean_mid": Color("#5f8f9b"),
+		"ocean_azure": Color("#41697d"),
+		"ocean_deep": Color("#345468"),
+		"foam": Color("#dfeaec"),
+		"road": Color("#353b45"),
+		"road_shoulder": Color("#282d36"),
+		"lane": Color("#d5dde6"),
+		"palm_leaf": Color("#2f7a50"),
+		"palm_dark": Color("#1f5538"),
+		"palm_trunk": Color("#5f4632"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(0.7, 0.8, 0.9, 0.35),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+	},
 }
 
 # DAY drifts towards this as you near the finish. Only the colours that change are listed.
@@ -227,3 +269,20 @@ const GOLDEN := {
 }
 
 const STAGE_COAST_DISTANCE := 7500.0 # Longer, breathing coastal stage
+
+# The road along the coast. "heat" is how hard it starts and ends: 0 is an empty morning road, 1 is rush hour.
+# Optional: cars (extra cars at once), oil (share of hazards that are oil), heavy and hot (how common trucks and hotheads are).
+const LEVELS := [
+	{"name": "SUNNY MILE", "look": "VECTOR", "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0},
+	{"name": "PALM BAY", "look": "DAWN", "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
+	{"name": "PIXEL PIER", "look": "PIXEL", "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0},
+	{"name": "NIGHT SWIM", "look": "SYNTH", "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0},
+	{"name": "WET ROAD", "look": "RAIN", "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0, "oil": 0.92},
+	{"name": "TRUCK DAY", "look": "VECTOR", "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0, "heavy": 0.5},
+	{"name": "EARLY BIRD", "look": "DAWN", "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0},
+	{"name": "HOT HEADS", "look": "PIXEL", "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "hot": 0.8},
+	{"name": "MIDNIGHT", "look": "SYNTH", "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0},
+	{"name": "STORM", "look": "RAIN", "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0, "oil": 0.92},
+	{"name": "RUSH HOUR", "look": "VECTOR", "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1},
+	{"name": "LAST COAST", "look": "SYNTH", "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
+]

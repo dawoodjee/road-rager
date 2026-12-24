@@ -1,6 +1,6 @@
 extends SceneTree
 # Usage: tests/run_all.sh   (or: SUITE=rules godot --headless --path . -s tests/run_tests.gd)
-# Suites: save, rules, layout, abuse, bot, human, duel, junk, wire, balance. SHARD picks the seeds or the car.
+# Suites: save, rules, layout, abuse, bot, human, duel, junk, wire, balance, sound, memory, solid, levels. SHARD picks the seeds or the car.
 
 const Main := preload("res://scenes/Main.tscn")
 const SaveManager := preload("res://scripts/save_manager.gd")
@@ -28,6 +28,10 @@ func _initialize() -> void:
 		"junk": test_junk()
 		"wire": await test_wire()
 		"balance": test_balance()
+		"sound": await test_sound()
+		"memory": await test_memory()
+		"solid": test_solid()
+		"levels": test_levels()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -44,7 +48,7 @@ func game(run_seed := 1, car := "volt_hatch") -> Node:
 	m.set_process(false)
 	m.sfx.enabled = false
 	m.car_id = car
-	m._start_run(run_seed)
+	m._start_run(run_seed, true)
 	return m
 
 func done(m: Node) -> void:
@@ -324,12 +328,19 @@ func test_layout() -> void:
 			ok(tl.x <= -m._ox() and tl.y <= 0.0 and br.x >= vp.x - m._ox() and br.y >= vp.y, "%s: world covers the screen at zoom %.2f" % [id, zoom])
 		for inset: float in [0.0, 50.0]:
 			m.safe_top = inset
-			for st in [m.State.TITLE, m.State.PLAYING, m.State.PAUSED, m.State.WIN, m.State.EMPTY, m.State.COUNTDOWN, m.State.BOSS_INTRO, m.State.DYING]:
+			for st in [m.State.TITLE, m.State.PLAYING, m.State.PAUSED, m.State.WIN, m.State.EMPTY, m.State.COUNTDOWN, m.State.BOSS_INTRO, m.State.DYING, m.State.MAP]:
 				m.state = st
+				m.save.data["levels"] = "333333333333" if inset > 0.0 else "31"
 				m.queue_redraw()
 				await process_frame
 				await process_frame
 				var rects: Array = m.tap_buttons.values()
+				if st == m.State.PLAYING:
+					for left: bool in [true, false]:
+						m.save.data["nitro_left"] = left
+						var n: Rect2 = m._nitro_rect()
+						ok(Rect2(0, vp.y * 0.72, 540, vp.y * 0.28).encloses(n), "%s: nitro sits low, where a thumb rests" % id)
+						ok(absf(n.get_center().x - 270.0) > 170.0, "%s: nitro is in a corner" % id)
 				for i in rects.size():
 					ok(Rect2(-4, 0, 552, vp.y).encloses(rects[i]), "%s: button on screen in state %d" % [id, st])
 					ok(rects[i].size.x >= 44.0 and rects[i].size.y >= 44.0, "%s: button big enough in state %d" % [id, st])
@@ -385,7 +396,7 @@ func test_abuse() -> void:
 				14: if r.randf() < 0.1: m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
 				15, 16: m._resume()
 				17: if r.randf() < 0.1 and m.state != m.State.TITLE: m._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
-				18: if r.randf() < 0.1: m._cycle_style()
+				18: if r.randf() < 0.1: m._pick_level(r.randi_range(0, 11))
 				19: if r.randf() < 0.05: m.distance += 2500.0
 				20: if r.randf() < 0.05: m._start_run(r.randi_range(0, 99))
 			m._process(dt)
@@ -845,3 +856,214 @@ func test_wire() -> void:
 	for m in g:
 		m._go_home()
 		done(m)
+
+# Every clip goes through the real mixer until it has looped or ended. On the Mac, run_all.sh runs
+# this and "memory" under Guard Malloc, where reading one byte too far is an instant crash.
+func test_sound() -> void:
+	var fx: Node = load("res://scripts/sound_fx.gd").new()
+	root.add_child(fx)
+	await process_frame
+	var loops: Array = [fx._ev_loop, fx._gas_loop, fx._tire.stream]
+	loops.append_array(fx._music_clips.values())
+	for wav: AudioStreamWAV in loops:
+		if wav.loop_mode == AudioStreamWAV.LOOP_DISABLED:
+			continue
+		var frames := wav.data.size() / 2
+		ok(wav.loop_end < frames, "loop end %d is inside a clip of %d" % [wav.loop_end, frames])
+		ok(wav.data.decode_s16(wav.loop_end * 2) == wav.data.decode_s16(0), "loop joins without a click")
+	for mode in [1, 2, 3]:
+		fx._music.pitch_scale = 9.37
+		fx.set_music(mode)
+		var i := 0
+		for id: String in fx.SWEEPS:
+			i += 1
+			fx.play(id)
+			fx.set_engine(true, i * 0.07, i % 2 == 0, i % 3 == 0, i % 5 < 3)
+			await create_timer(0.05).timeout
+		ok(true, "music %d looped" % mode)
+	for i in 60: # phone calls, app switches and the mute button, mid-sound
+		fx.set_suspended(i % 3 == 0)
+		fx.enabled = i % 7 != 0
+		fx.set_music(i % 4)
+		fx.set_engine(i % 5 != 0, 0.8, i % 2 == 0, false, true)
+		fx.play("damage")
+		await create_timer(0.01).timeout
+	fx.free()
+	ok(true, "survived app switching")
+
+# Whole races with sound on, thrown away and restarted.
+func test_memory() -> void:
+	for run in 3:
+		var m := game(500 + shard * 10 + run, "pony_gt" if run % 2 == 0 else "volt_hatch")
+		m.sfx.enabled = true
+		m.sfx._music.pitch_scale = 6.0
+		var t := 0
+		while m.state != m.State.WIN and m.state != m.State.EMPTY and t < 60 * 150:
+			drive(m)
+			m._process(DT)
+			t += 1
+			if t % 60 == 0:
+				await process_frame
+			if t % 1500 == 0:
+				m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+				m.state = m.State.PLAYING if m.state == m.State.PAUSED else m.state
+				m.sfx.set_suspended(false)
+		ok(m.state == m.State.WIN or m.state == m.State.EMPTY, "race ends, with sound")
+		done(m)
+
+# No car may ever be seen inside another. Counts frames where two drawn cars overlap by more than a
+# few pixels both ways, over whole races with a sloppy driver who bumps into everything.
+func overlaps(m: Node) -> Array:
+	var cars: Array = [["you", m.player_x, m.player_y, 36.0, 68.0]]
+	if m.boss.get("active", false):
+		cars.append(["boss", m.boss["x"], m.boss["y"], m.boss["w"], m.boss["h"]])
+	for tc in m.traffic:
+		cars.append(["wreck" if tc["wrecked"] else "car", tc["x"], tc["y"], tc["w"], tc["h"]])
+	var out: Array = []
+	for i in cars.size():
+		for j in i:
+			var a: Array = cars[i]
+			var b: Array = cars[j]
+			var ox: float = (a[3] + b[3]) * 0.5 - absf(a[1] - b[1])
+			var oy: float = (a[4] + b[4]) * 0.5 - absf(a[2] - b[2])
+			if ox > 6.0 and oy > 8.0:
+				out.append([b[0] + "/" + a[0], minf(ox, oy)])
+	return out
+
+func test_solid() -> void:
+	var frames := 0
+	var seen := {}
+	var deepest := {}
+	for run in 14:
+		var id := shard * 100 + run
+		var m := game(id, "pony_gt" if run % 2 == 0 else "volt_hatch")
+		m.style_mode = "VECTOR" if run % 4 < 2 else "SYNTH"
+		var r := RandomNumberGenerator.new()
+		r.seed = id
+		var lane := 1
+		var t := 0
+		while m.state != m.State.WIN and t < 60 * 100:
+			if t % 40 == 0:
+				lane = r.randi_range(0, 3)
+				if m.traffic.size() > 0 and r.randf() < 0.6: # aim at somebody
+					lane = m._nearest_lane(m.traffic[r.randi_range(0, m.traffic.size() - 1)]["x"])
+			if m.state == m.State.PLAYING:
+				m.hearts = maxf(m.hearts, 3.0)
+				m.energy = 80.0
+				steer(m, lane)
+				m.drag_throttle = [0.9, 0.4, -0.5][(t / 200) % 3]
+				if r.randf() < 0.004:
+					m._try_activate_boost()
+			m._process(DT)
+			t += 1
+			if m.state == m.State.PLAYING:
+				frames += 1
+				for o in overlaps(m):
+					seen[o[0]] = int(seen.get(o[0], 0)) + 1
+					deepest[o[0]] = maxf(deepest.get(o[0], 0.0), o[1])
+		done(m)
+	print("BOT solid: %d frames, overlapping %s, deepest %s" % [frames, seen, deepest])
+	var total := 0
+	for k in seen:
+		total += seen[k]
+	ok(total * 1000 <= frames, "cars pass through each other in %d of %d frames" % [total, frames])
+
+# SHARD 0: rules, saves and the nitro button. SHARDs 1 to 4: a person-like driver on three levels each.
+func test_levels() -> void:
+	var levels: Array = load("res://scripts/game_data.gd").LEVELS
+	if shard > 0:
+		for lv in range((shard - 1) * 3, shard * 3):
+			var won := 0
+			var boss := 0
+			var hearts := 0.0
+			var secs := 0.0
+			for run in 8:
+				var m := Main.instantiate()
+				root.add_child(m)
+				m.set_process(false)
+				m.sfx.enabled = false
+				m.save.data["levels"] = "333333333333"
+				m.car_id = "pony_gt" if run % 2 else "volt_hatch"
+				m._pick_level(lv)
+				m._start_run(lv * 50 + run)
+				ok(is_equal_approx(m.stage_len, levels[lv]["length"]) and m.style_mode == levels[lv]["look"], "level %d is itself" % (lv + 1))
+				var r := RandomNumberGenerator.new()
+				r.seed = run
+				var lane := 1
+				var t := 0
+				while m.state != m.State.WIN and m.state != m.State.EMPTY and t < 60 * 200:
+					if m.state == m.State.PLAYING:
+						if t % 28 == 0:
+							lane = pick_lane(m) if r.randf() < 0.8 else r.randi_range(0, 3)
+						steer(m, lane)
+						if m.boost >= 99.0 and r.randf() < 0.01:
+							m._try_activate_boost()
+					m._process(DT)
+					t += 1
+				ok(m.state == m.State.WIN or m.state == m.State.EMPTY, "level %d ends" % (lv + 1))
+				if m.state == m.State.WIN:
+					won += 1
+					hearts += m.hearts
+					ok(m.save.level_stars(lv) == 3 and m.boss_spawned, "level %d keeps its best stars and has a boss" % (lv + 1))
+				boss += 1 if m.boss_defeated else 0
+				secs += t * DT
+				done(m)
+			print("BOT level %d: %d/8 finished, boss beaten %d, %.1f hearts left, %.0f s" % [lv + 1, won, boss, hearts / maxf(1.0, won), secs / 8.0])
+			ok(won >= 5, "level %d can be finished (%d of 8)" % [lv + 1, won])
+		return
+
+	# Old saves, broken saves and unlocking
+	var s := SaveManager.new("user://lv/")
+	s.data["levels"] = ""
+	ok(s.level_open(0) and not s.level_open(1) and s.level_stars(5) == 0 and s.level_stars(-1) == 0, "a new player starts at level 1")
+	s.set_level_stars(0, 2)
+	ok(s.level_open(1) and not s.level_open(2) and s.data["levels"] == "2", "one star opens the next level")
+	s.set_level_stars(0, 1)
+	ok(s.level_stars(0) == 2, "a worse race keeps the better stars")
+	s.set_level_stars(3, 9)
+	ok(s.data["levels"] == "2003", "stars stay between 0 and 3")
+	for junk: String in ["99999", "-1-2", "abc", "3 3", ""]:
+		s.data["levels"] = junk
+		for i in 14:
+			ok(s.level_stars(i) >= 0 and s.level_stars(i) <= 3, "junk level save is harmless")
+	DirAccess.make_dir_recursive_absolute("user://lv")
+	var f := FileAccess.open("user://lv/save.json", FileAccess.WRITE)
+	f.store_string("{\"best_stars\":3,\"coins\":55,\"runs\":9}")
+	f.close()
+	s = SaveManager.new("user://lv/")
+	ok(s.level_stars(0) == 3 and s.level_open(1) and int(s.data["coins"]) == 55, "an old save keeps its stars and coins")
+
+	var m := game()
+	for bad: int in [-1, 12, 99]:
+		m._pick_level(bad)
+		ok(m.level >= 0 and m.level < levels.size(), "no such level")
+	m.save.data["levels"] = ""
+	m.level = 0
+	m._pick_level(4)
+	ok(m.level == 0, "a locked level stays locked")
+
+	# Nitro: one tap, either corner, and it never takes the steering away
+	m.save.data["nitro_left"] = true
+	m.boost = 60.0
+	var o := Vector2(m._ox(), 0.0)
+	touch(m, true, Vector2(420, 900) + o, 0)
+	touch(m, true, m._nitro_center() + o, 1)
+	ok(m.boosting and m.pointer_id == 0, "second thumb fires nitro, first keeps steering")
+	touch(m, false, m._nitro_center() + o, 1)
+	touch(m, false, Vector2(420, 900) + o, 0)
+	m.boosting = false
+	m.boost = 60.0
+	touch(m, true, m._nitro_center() + o, 0)
+	ok(m.boosting and m.pointer_id == 0, "one thumb can fire it and carry on steering")
+	touch(m, false, m._nitro_center() + o, 0)
+	m.boosting = false
+	m.boost = 10.0
+	touch(m, true, m._nitro_center() + o, 0)
+	ok(not m.boosting and m.pointer_id == 0, "an empty button still steers")
+	touch(m, false, m._nitro_center() + o, 0)
+	touch(m, true, Vector2(60, 700) + o, 0)
+	ok(m._nitro_center().x > 270.0, "button moves away from a left thumb")
+	touch(m, false, Vector2(60, 700) + o, 0)
+	touch(m, true, Vector2(480, 700) + o, 0)
+	ok(m._nitro_center().x < 270.0, "and from a right thumb")
+	done(m)

@@ -25,6 +25,9 @@ const DEFAULTS := {
 	"best_stars": 0,
 	"best_time_ms": 0,
 	"stages_cleared": 0,
+	"level": 0, # the one picked last
+	"levels": "", # stars per level, one digit each
+	"nitro_left": true,
 	"total_near_misses": 0,
 	"total_takedowns": 0,
 	"duels": 0,
@@ -110,6 +113,8 @@ func load_all() -> void:
 		for k in parsed:
 			data[k] = coerce(parsed[k], DEFAULTS[k]) if DEFAULTS.has(k) else parsed[k]
 	data.erase("best_ghost") # the ghost car was removed in v0.6
+	if data["levels"] == "" and int(data["best_stars"]) > 0: # played before there were levels
+		data["levels"] = str(clampi(int(data["best_stars"]), 1, 3))
 	data["schema"] = maxi(SCHEMA, int(data["schema"]))
 	if data["device_id"] == "":
 		data["device_id"] = _make_uuid()
@@ -164,6 +169,19 @@ func enqueue_run(payload: Dictionary) -> void:
 func _add(key: String, amount: int) -> void:
 	data[key] = clampi(int(data[key]) + amount, 0, BIG)
 
+func level_stars(i: int) -> int:
+	var all: String = data["levels"]
+	return clampi(all.substr(i, 1).to_int(), 0, 3) if i >= 0 and i < all.length() else 0
+
+func level_open(i: int) -> bool:
+	return i <= 0 or level_stars(i - 1) > 0 or level_stars(i) > 0
+
+func set_level_stars(i: int, count: int) -> void:
+	var all := ""
+	for k in maxi(i + 1, mini(200, (data["levels"] as String).length())):
+		all += str(maxi(level_stars(k), clampi(count, 0, 3)) if k == i else level_stars(k))
+	data["levels"] = all
+
 func record_run(run: Dictionary) -> Dictionary:
 	var cleared := bool(run["cleared"])
 	var score := int(run["score"])
@@ -177,7 +195,10 @@ func record_run(run: Dictionary) -> Dictionary:
 	if new_best:
 		data["best_score"] = mini(score, BIG)
 	data["best_stars"] = maxi(int(data["best_stars"]), int(run["stars"]))
+	var level := int(run.get("level", -1))
 	if cleared:
+		if level >= 0:
+			set_level_stars(level, int(run["stars"]))
 		_add("stages_cleared", 1)
 		var prev := int(data["best_time_ms"])
 		if prev == 0 or int(run["time_ms"]) < prev:
@@ -185,7 +206,7 @@ func record_run(run: Dictionary) -> Dictionary:
 
 	enqueue_run({
 		"mode": "stage",
-		"stage_id": "coast_01",
+		"stage_id": "coast_%02d" % (maxi(level, 0) + 1),
 		"car_id": run["car_id"],
 		"powertrain": run["team"],
 		"score": score,

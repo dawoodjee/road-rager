@@ -10,6 +10,7 @@ enum MusicMode { NONE, SCENIC, BOSS_INTRO, BOSS_FIGHT }
 const RATE := 22050
 const MASTER_DB := -7.5
 const VOICES := 8
+const GUARD := 32
 
 # Coastal progression (Am7 -> Fmaj7 -> Cmaj7 -> G) in Hz
 const SCENIC_BASS: Array[float] = [110.0, 87.31, 130.81, 98.0]
@@ -92,11 +93,15 @@ func _make_player() -> AudioStreamPlayer:
 # ─── BAKING ───────────────────────────────────────────────────────────────────
 
 func _to_wav(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
+	# Godot plays the sample AT loop_end before it jumps back, so loop_end must lie inside the
+	# clip. One sample too far reads other memory and crashed real phones (0.1 to 0.2.2.0).
+	# The clip's opening is repeated after the loop point: always in bounds, and seamless.
 	var n := samples.size()
+	var total := n + (GUARD if loop else 0)
 	var bytes := PackedByteArray()
-	bytes.resize(n * 2)
-	for i in n:
-		bytes.encode_s16(i * 2, int(clampf(samples[i], -1.0, 1.0) * 32767.0))
+	bytes.resize(total * 2)
+	for i in total:
+		bytes.encode_s16(i * 2, int(clampf(samples[i % n], -1.0, 1.0) * 32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = RATE
