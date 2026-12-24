@@ -107,6 +107,7 @@ var slowmo_timer := 0.0 # real seconds left of slow motion
 var _golden_pal := {}
 var _golden_at := -1.0
 var stars: Array[bool] = [false, false, false] # finish, boss, hearts
+var on_web := OS.has_feature("web")
 var safe_top := 0.0 # height of a phone's camera cut-out
 var slipstream_active := false
 var regen_active := false
@@ -646,6 +647,8 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 					_go_home()
 				"sound_toggle":
 					_toggle_sound()
+				"leave": # up to the page about the game
+					JavaScriptBridge.eval("window.location.assign(new URL('..', document.baseURI).href)")
 				_:
 					if str(id).begins_with("lvl_"):
 						_pick_level(str(id).substr(4).to_int())
@@ -2967,6 +2970,9 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 		for d: Vector2 in [Vector2(-5, 0), Vector2(5, 0), Vector2(0, -5), Vector2(0, 5), Vector2(-5, 10), Vector2(5, 10), Vector2(0, 14)]:
 			letters.put(self, at + d, word, 10.0, INK)
 		letters.put_striped(self, at, word, 10.0, SUNSET)
+
+	if on_web:
+		_draw_button("leave", Rect2(12.0, safe_top + 10.0, 92.0, 48.0), "BACK", INK_SOFT, CREAM, INK, 18)
 
 	# Two cars on the road. Tap one.
 	for side in 2:

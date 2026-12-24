@@ -329,6 +329,7 @@ func test_layout() -> void:
 			ok(tl.x <= -m._ox() and tl.y <= 0.0 and br.x >= vp.x - m._ox() and br.y >= vp.y, "%s: world covers the screen at zoom %.2f" % [id, zoom])
 		for inset: float in [0.0, 50.0]:
 			m.safe_top = inset
+			m.on_web = inset == 0.0
 			for st in [m.State.TITLE, m.State.PLAYING, m.State.PAUSED, m.State.WIN, m.State.EMPTY, m.State.COUNTDOWN, m.State.BOSS_INTRO, m.State.DYING, m.State.MAP]:
 				m.state = st
 				m.save.data["levels"] = "333333333333" if inset > 0.0 else "31"
@@ -336,6 +337,7 @@ func test_layout() -> void:
 				await process_frame
 				await process_frame
 				var rects: Array = m.tap_buttons.values()
+				ok(m.tap_buttons.has("leave") == (m.on_web and st == m.State.TITLE), "%s: the way back to the site shows only on the web title" % id)
 				if st == m.State.PLAYING:
 					for left: bool in [true, false]:
 						m.save.data["nitro_left"] = left
