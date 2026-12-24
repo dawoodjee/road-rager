@@ -2501,16 +2501,15 @@ func _draw_boss() -> void:
 
 	_draw_life(bx, by - bh * 0.5 - 10.0, float(boss["hp"]), int(boss["max_hp"]))
 
-# Life over a car: upright bars that drain from the top down, like the hearts in the top bar.
+# Life over a car: one flat bar. The left end stays put and the right end moves left.
 func _draw_life(cx: float, bottom: float, life: float, count: int) -> void:
-	var left := cx - float(count) * 5.0
-	for i in count:
-		var tube := Rect2(left + float(i) * 10.0, bottom - 17.0, 9.0, 17.0)
-		draw_rect(tube, INK)
-		var full := 13.0 * clampf(life - float(i), 0.0, 1.0)
-		draw_rect(Rect2(tube.position.x + 2.0, tube.position.y + 2.0, 5.0, 13.0), INK_SOFT)
-		if full > 0.0:
-			draw_rect(Rect2(tube.position.x + 2.0, tube.position.y + 15.0 - full, 5.0, full), CORAL)
+	var wide := float(count) * 11.0
+	var left := cx - wide * 0.5
+	draw_rect(Rect2(left - 2.0, bottom - 10.0, wide + 4.0, 10.0), INK)
+	draw_rect(Rect2(left, bottom - 8.0, wide, 6.0), INK_SOFT)
+	var full := wide * clampf(life / maxf(float(count), 1.0), 0.0, 1.0)
+	if full > 0.0:
+		draw_rect(Rect2(left, bottom - 8.0, full, 6.0), CORAL)
 
 func _draw_player() -> void:
 	var car := _current_car()
@@ -2810,23 +2809,16 @@ func _draw_progress_bar(pal: Dictionary) -> void:
 	draw_rect(Rect2(bx - 3.8, py - 6.0, 7.6, 12.0), _current_car()["accent_color"] if _is_ev() else _current_car()["body_color"])
 	duel.draw_progress(bx, top, bot)
 
-func _clip_poly_below_y(poly: PackedVector2Array, clip_y: float) -> PackedVector2Array:
+# The part of a shape left of a line. Points on the line are kept once, so the result can always be filled.
+func _clip_poly_left(pts: PackedVector2Array, clip_x: float) -> PackedVector2Array:
 	var out := PackedVector2Array()
-	var n := poly.size()
-	for i in n:
-		var a := poly[i]
-		var b := poly[(i + 1) % n]
-		var a_in := a.y >= clip_y
-		var b_in := b.y >= clip_y
-		if a_in and b_in:
-			out.append(b)
-		elif a_in and not b_in:
-			var t := (clip_y - a.y) / (b.y - a.y)
-			out.append(a.lerp(b, t))
-		elif not a_in and b_in:
-			var t := (clip_y - a.y) / (b.y - a.y)
-			out.append(a.lerp(b, t))
-			out.append(b)
+	for i in pts.size():
+		var a := pts[i]
+		var b := pts[(i + 1) % pts.size()]
+		if a.x <= clip_x:
+			out.append(a)
+		if (a.x < clip_x and b.x > clip_x) or (a.x > clip_x and b.x < clip_x):
+			out.append(a.lerp(b, (clip_x - a.x) / (b.x - a.x)))
 	return out
 
 func _make_heart_poly(cx: float, cy: float, sz: float) -> PackedVector2Array:
@@ -2844,11 +2836,8 @@ func _make_heart_poly(cx: float, cy: float, sz: float) -> PackedVector2Array:
 func _draw_heart_shape(cx: float, cy: float, sz: float, col: Color, fill := 1.0) -> void:
 	var hp := _make_heart_poly(cx, cy, sz)
 	draw_colored_polygon(hp, INK_SOFT)
-	if fill > 0.01:
-		var top_y := cy - sz * 0.56
-		var bot_y := cy + sz * 0.65
-		var clip_y := lerpf(bot_y, top_y, clampf(fill, 0.0, 1.0))
-		var clipped := _clip_poly_below_y(hp, clip_y)
+	if fill > 0.03: # drains from right to left
+		var clipped := _clip_poly_left(hp, cx + sz * 0.62 * (clampf(fill, 0.0, 1.0) * 2.0 - 1.0))
 		if clipped.size() >= 3:
 			draw_colored_polygon(clipped, col)
 
