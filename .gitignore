@@ -1,0 +1,16 @@
+# Godot 4
+.godot/
+.build/
+*.import
+export_presets.cfg
+builds/
+*.apk
+*.aab
+*.ipa
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+__pycache__/
+*.pyc

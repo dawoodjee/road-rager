@@ -1,0 +1,2768 @@
+extends Node2D
+
+# Road Rager — 0.2 "Head to head"
+# See ROADMAP.md for the plan and DESIGN.md for the rules. tests/run_all.sh must pass.
+#
+# Coordinates: gameplay and UI both live in a 540-wide column that is centred on any screen.
+# `_ox()` is the gap to the left of that column. Only the draw transforms and touch input use it.
+
+const GameData := preload("res://scripts/game_data.gd")
+const SaveManager := preload("res://scripts/save_manager.gd")
+const SoundFX := preload("res://scripts/sound_fx.gd")
+const Duel := preload("res://scripts/duel.gd")
+
+const W := 540.0
+const H := 960.0
+const ROAD_LEFT := 86.0
+const ROAD_RIGHT := 454.0
+const ROAD_W := ROAD_RIGHT - ROAD_LEFT
+const PLAYER_W := 36.0
+const PLAYER_H := 68.0
+const HUD_H := 76.0
+const SPAWN_TOP_Y := -680.0
+const LONG_VIEW_DURATION := 11.0
+const MAX_HEARTS := 5.0
+const FLAT_TIRE_DURATION := 4.4
+const BOSS_INTRO_DURATION := 2.35
+const COUNTDOWN_DURATION := 1.5 # after coming back from pause
+const RESULT_LOCK := 0.6 # ignore frantic taps when the result card appears
+const MAX_STEP := 1.0 / 30.0 # physics never takes a bigger step than this
+const MAX_FRAME := 0.1 # a lag spike never skips more than this
+const STAR_HEARTS := 3.0
+const PX_PER_M := 2.45 / 0.24 # screen pixels per metre of road
+const FINISH_ROLL := 1.5 # roll over the line before the result card
+const SLOWMO_TIME := 0.9
+const SLOWMO_RATE := 0.35
+
+enum State { TITLE, PLAYING, BOSS_INTRO, PAUSED, DYING, WIN, EMPTY, COUNTDOWN, LOBBY }
+
+var state := State.TITLE
+var prev_play_state := State.PLAYING
+var save
+var sfx
+var duel # the other player, see duel.gd
+
+var car_id := "volt_hatch"
+var style_mode := "VECTOR" # "VECTOR" (DAY), "SYNTH" (NIGHT), "PIXEL" (RETRO)
+
+# Camera / Drone Long-View
+var world_zoom := 1.0
+var long_view_timer := 0.0
+
+# Run & Combat state
+var player_x := 270.0
+var player_y := 720.0
+var player_vx := 0.0
+var player_tilt := 0.0
+var braking_visual := false
+var speed := 0.0
+var energy := 100.0
+var boost := 50.0
+var boosting := false
+var hearts := MAX_HEARTS
+var repair_spawned := false
+var fail_reason := ""
+var pothole_hits := 0
+var flat_tire_timer := 0.0
+var oil_slip_timer := 0.0
+var damage_flash := 0.0
+
+# 2.1s Dramatic Wreck / Coast-out
+var dying_timer := 0.0
+var dying_is_wreck := true
+var dying_spin := 0.0
+var dying_spin_vel := 0.0
+var dying_blast_stage := 0
+
+var distance := 0.0
+var score := 0
+var run_time := 0.0
+var near_misses := 0
+var takedowns := 0
+var takedown_streak := 0
+var takedown_streak_timer := 0.0
+var hitstop_timer := 0.0
+var crashes := 0
+var combo := 0
+var combo_timer := 0.0
+var shake := 0.0
+var shake_offset := Vector2.ZERO
+var invuln_timer := 0.0 # after a crash: nothing can hurt you
+var scrape_timer := 0.0 # after a scrape: only another scrape is ignored
+var countdown_timer := 0.0
+var result_time := 0.0
+var finish_roll := 0.0
+var roll_dist := 0.0
+var slowmo_timer := 0.0 # real seconds left of slow motion
+var _golden_pal := {}
+var _golden_at := -1.0
+var stars: Array[bool] = [false, false, false] # finish, boss, hearts
+var safe_top := 0.0 # height of a phone's camera cut-out
+var slipstream_active := false
+var regen_active := false
+var scroll_offset := 0.0
+var coast_phase := 0.0
+var wave_time := 0.0
+var last_pickup_dist := 0.0
+var next_emergency_dist := 1400.0
+var last_run_summary := {}
+var takedown_banner_text := ""
+var takedown_banner_sub := ""
+var takedown_banner_timer := 0.0
+
+# Final 20% Center-Screen Boss Pause Intro & Boss state
+var boss_intro_done := false
+var boss_intro_timer := 0.0
+var boss_spawned := false
+var boss_defeated := false
+var boss := {}
+
+# Touch / Drag + Double-Tap Boost
+var pointer_down := false
+var pointer_id := -1
+var pointer_start := Vector2.ZERO
+var pointer_last := Vector2.ZERO
+var drag_throttle := 0.0
+var last_tap_ms := -9999
+var tap_buttons := {}
+
+# Entities (Ghost car removed!)
+var traffic: Array = []
+var pickups: Array = []
+var hazards: Array = []
+var emergency_scenes: Array = []
+var sparks: Array = []
+var smoke_puffs: Array = []
+var skid_marks: Array = []
+var popups: Array = []
+var roadside_items: Array = []
+var spawn_timer := 0.9
+var rear_spawn_timer := 1.8
+var hazard_timer := 3.2
+var pickup_timer := 3.4
+var view_pickup_timer := 4.0
+
+var rng := RandomNumberGenerator.new() # race events only: same seed, same race
+var fx_rng := RandomNumberGenerator.new() # scenery, sparks and other decoration
+
+func _ready() -> void:
+	rng.randomize()
+	fx_rng.randomize()
+	get_tree().quit_on_go_back = false
+	save = SaveManager.new()
+	car_id = str(save.data.get("selected_car", "volt_hatch"))
+	if not GameData.CARS.has(car_id) or not GameData.CARS[car_id]["starter"]:
+		car_id = "volt_hatch"
+	style_mode = str(save.data.get("style_mode", "VECTOR"))
+	if not GameData.STYLES.has(style_mode):
+		style_mode = "VECTOR"
+
+	sfx = SoundFX.new()
+	sfx.enabled = bool(save.data.get("sound_enabled", true))
+	add_child(sfx)
+	duel = Duel.new(self)
+
+	_read_safe_area()
+	_update_layout_metrics()
+	_seed_roadside()
+	queue_redraw()
+
+func _vp() -> Vector2:
+	var sz := get_viewport_rect().size
+	return Vector2(maxf(W, sz.x), maxf(H, sz.y))
+
+func _update_layout_metrics() -> void:
+	var vp := _vp()
+	player_y = clampf(vp.y * 0.71, 660.0, vp.y - 260.0)
+
+func _ox() -> float:
+	return (_vp().x - W) * 0.5
+
+func _full_rect() -> Rect2:
+	var vp := _vp()
+	return Rect2(-_ox(), 0.0, vp.x, vp.y)
+
+func _hud_h() -> float:
+	return HUD_H + safe_top
+
+func _read_safe_area() -> void:
+	if not OS.has_feature("mobile"):
+		return
+	var win := DisplayServer.window_get_size()
+	if win.y > 0:
+		safe_top = clampf(float(DisplayServer.get_display_safe_area().position.y) * _vp().y / float(win.y), 0.0, 64.0)
+
+func _set_ui_transform() -> void:
+	draw_set_transform(Vector2(_ox(), 0.0), 0.0, Vector2.ONE)
+
+func _is_dark() -> bool:
+	return style_mode == "SYNTH"
+
+func _roll_prop_kind(idx := -1) -> String:
+	# Subtle, sparse, scenic streetlights ONLY in dark mode (~1 every 9-10 props!)
+	if _is_dark():
+		var gap := int(9.0 * (1.0 + _ox() / 170.0)) # same spacing on wide screens
+		if idx >= 0 and idx % gap == 3:
+			return "streetlight"
+		if idx < 0 and fx_rng.randf() < 0.8 / float(gap):
+			return "streetlight"
+	var roll := fx_rng.randf()
+	if roll < 0.45:
+		return "palm"
+	elif roll < 0.68:
+		return "bush"
+	elif roll < 0.84:
+		return "palm_small"
+	elif roll < 0.94:
+		return "rock"
+	return "umbrella"
+
+# Wider screens show more beach, so spread the scenery out and plant more of it.
+func _prop_offset() -> float:
+	return fx_rng.randf_range(24.0, 136.0 + _ox())
+
+func _seed_roadside() -> void:
+	roadside_items.clear()
+	var cursor_y := -920.0
+	var idx := 0
+	while cursor_y < 1850.0:
+		var kind := _roll_prop_kind(idx)
+		roadside_items.append({
+			"y": cursor_y,
+			"kind": kind,
+			"offset": 10.0 if kind == "streetlight" else _prop_offset(),
+			"scale": fx_rng.randf_range(0.88, 1.28),
+			"fronds": fx_rng.randi_range(6, 7),
+			"lean": fx_rng.randf_range(-13.0, 13.0),
+			"rot": fx_rng.randf_range(0.0, TAU),
+			"color": [Color("#ef4444"), Color("#38bdf8"), Color("#facc15")][fx_rng.randi_range(0, 2)],
+		})
+		cursor_y += fx_rng.randf_range(84.0, 158.0) / (1.0 + _ox() / 170.0)
+		idx += 1
+
+func _current_car() -> Dictionary:
+	return GameData.CARS[car_id]
+
+func _is_ev() -> bool:
+	return _current_car()["team"] == "EV"
+
+func _pal() -> Dictionary:
+	var base: Dictionary = GameData.STYLES[style_mode]
+	var g := _golden()
+	if g <= 0.0:
+		return base
+	if absf(g - _golden_at) > 0.004:
+		_golden_at = g
+		_golden_pal = base.duplicate()
+		for k in GameData.GOLDEN:
+			_golden_pal[k] = (base[k] as Color).lerp(GameData.GOLDEN[k], g)
+	return _golden_pal
+
+# 0 = midday, 1 = golden hour. Day races start bright and finish at sunset.
+func _golden() -> float:
+	if style_mode != "VECTOR" or state == State.TITLE:
+		return 0.0
+	return smoothstep(0.25, 0.85, distance / GameData.STAGE_COAST_DISTANCE)
+
+func _zoom_pivot() -> Vector2:
+	return Vector2(W * 0.5, player_y + 42.0)
+
+func _set_world_transform(local_pos := Vector2.ZERO, rot := 0.0) -> void:
+	var pivot := _zoom_pivot()
+	var base := pivot - pivot * world_zoom + shake_offset + Vector2(_ox(), 0.0)
+	draw_set_transform(base + local_pos * world_zoom, rot, Vector2(world_zoom, world_zoom))
+
+func _world_to_screen(wp: Vector2) -> Vector2:
+	var pivot := _zoom_pivot()
+	return pivot + (wp - pivot) * world_zoom + shake_offset
+
+func _screen_to_world(sp: Vector2) -> Vector2:
+	var pivot := _zoom_pivot()
+	return pivot + (sp - shake_offset - pivot) / maxf(0.25, world_zoom)
+
+func _world_bounds() -> Rect2:
+	var vp := _vp()
+	var tl := _screen_to_world(Vector2(-_ox() - 50.0, -50.0))
+	var br := _screen_to_world(Vector2(vp.x - _ox() + 50.0, vp.y + 70.0))
+	var left := minf(-300.0, tl.x - 40.0)
+	var top := minf(-860.0, tl.y - 60.0)
+	var right := maxf(W + 300.0, br.x + 40.0)
+	var bot := maxf(vp.y + 460.0, br.y + 80.0)
+	return Rect2(left, top, right - left, bot - top)
+
+func _lane_center(lane_idx: int) -> float:
+	var lane_w := ROAD_W / 4.0
+	return ROAD_LEFT + (float(clampi(lane_idx, 0, 3)) + 0.5) * lane_w
+
+func _nearest_lane(x_pos: float) -> int:
+	var lane_w := ROAD_W / 4.0
+	return clampi(int(floor((x_pos - ROAD_LEFT) / lane_w)), 0, 3)
+
+func _start_run(run_seed := -1) -> void:
+	if run_seed >= 0:
+		rng.seed = run_seed
+	duel.versus = false
+	wave_time = 0.0
+	_update_layout_metrics()
+	_seed_roadside()
+	state = State.PLAYING
+	player_x = (ROAD_LEFT + ROAD_RIGHT) * 0.5
+	player_vx = 0.0
+	player_tilt = 0.0
+	braking_visual = false
+	speed = 125.0
+	energy = 100.0
+	boost = 50.0
+	boosting = false
+	hearts = MAX_HEARTS
+	repair_spawned = false
+	fail_reason = ""
+	pothole_hits = 0
+	flat_tire_timer = 0.0
+	oil_slip_timer = 0.0
+	damage_flash = 0.0
+	dying_timer = 0.0
+	dying_spin = 0.0
+	dying_blast_stage = 0
+	world_zoom = 1.0
+	long_view_timer = 0.0
+	distance = 0.0
+	score = 0
+	run_time = 0.0
+	near_misses = 0
+	takedowns = 0
+	takedown_streak = 0
+	takedown_streak_timer = 0.0
+	hitstop_timer = 0.0
+	takedown_banner_timer = 0.0
+	crashes = 0
+	combo = 0
+	combo_timer = 0.0
+	shake = 0.0
+	invuln_timer = 0.0
+	scrape_timer = 0.0
+	result_time = 0.0
+	finish_roll = 0.0
+	roll_dist = 0.0
+	slowmo_timer = 0.0
+	stars = [false, false, false]
+	last_pickup_dist = 0.0
+	next_emergency_dist = 1350.0
+	boss_intro_done = false
+	boss_intro_timer = 0.0
+	boss_spawned = false
+	boss_defeated = false
+	boss = {"active": false}
+	traffic.clear()
+	pickups.clear()
+	hazards.clear()
+	emergency_scenes.clear()
+	sparks.clear()
+	smoke_puffs.clear()
+	skid_marks.clear()
+	popups.clear()
+	spawn_timer = 0.9
+	rear_spawn_timer = 2.0
+	hazard_timer = 2.8
+	pickup_timer = 3.5
+	view_pickup_timer = 4.0
+	drag_throttle = 0.55
+	_release_pointer()
+	sfx.set_suspended(false)
+	sfx.set_music(SoundFX.MusicMode.SCENIC)
+	save.data["selected_car"] = car_id
+	save.save_data()
+
+func _cycle_style() -> void:
+	var keys := ["VECTOR", "SYNTH", "PIXEL"]
+	var idx := keys.find(style_mode)
+	style_mode = keys[(idx + 1) % keys.size()]
+	save.data["style_mode"] = style_mode
+	save.save_data()
+	_seed_roadside()
+
+func _toggle_sound() -> void:
+	sfx.enabled = not sfx.enabled
+	save.data["sound_enabled"] = sfx.enabled
+	save.save_data()
+
+func _try_activate_boost() -> void:
+	if state == State.PLAYING and not boosting and boost >= 25.0:
+		boosting = true
+		shake = maxf(shake, 4.0)
+		sfx.play_boost(_is_ev())
+		Input.vibrate_handheld(30)
+
+func _take_damage(amount: float, tag := "") -> void:
+	if state != State.PLAYING:
+		return
+	if invuln_timer > 0.0 or (amount < 0.45 and scrape_timer > 0.0):
+		return
+	hearts = maxf(0.0, hearts - amount)
+	if amount >= 0.45:
+		crashes += 1
+		combo = 0
+		invuln_timer = 0.95
+		damage_flash = 0.34
+		shake = maxf(shake, 11.0)
+		_emit_sparks(player_x, player_y, 14, Color("#ef4444"))
+		sfx.play_damage()
+		Input.vibrate_handheld(90)
+	else:
+		scrape_timer = 0.32
+		damage_flash = maxf(damage_flash, 0.16)
+		shake = maxf(shake, 5.0)
+		sfx.play_scrape()
+		Input.vibrate_handheld(32)
+	if tag != "":
+		_add_popup(player_x, player_y - 52.0, tag, Color("#f87171"), false)
+	if hearts <= 0.01:
+		hearts = 0.0
+		_begin_dying(true, "WRECKED")
+
+func _begin_dying(is_wreck: bool, reason: String) -> void:
+	if state == State.DYING:
+		return
+	state = State.DYING
+	sfx.set_music(SoundFX.MusicMode.NONE)
+	fail_reason = reason
+	dying_is_wreck = is_wreck
+	dying_timer = 2.15 if is_wreck else 1.55
+	dying_blast_stage = 0
+	boosting = false
+	_release_pointer()
+	if is_wreck:
+		hitstop_timer = 0.13
+		shake = 16.0
+		dying_spin = player_tilt
+		dying_spin_vel = 9.5 if fx_rng.randf() < 0.5 else -9.5
+		player_vx = (-165.0 if player_x > ROAD_LEFT + ROAD_W * 0.5 else 165.0)
+		_emit_sparks(player_x, player_y, 30, Color("#fde047"))
+		_emit_sparks(player_x, player_y, 18, Color("#ef4444"))
+		_emit_smoke(player_x, player_y, 6, 14.0)
+		sfx.play_wreck_blast()
+		Input.vibrate_handheld(160)
+	else:
+		dying_spin = 0.0
+		dying_spin_vel = 0.0
+		player_vx = -95.0
+
+func _release_pointer() -> void:
+	pointer_down = false
+	pointer_id = -1
+
+func _grab_pointer(index: int, pos: Vector2) -> void:
+	pointer_down = true
+	pointer_id = index
+	pointer_start = pos
+	pointer_last = pos
+	drag_throttle = 0.45
+
+# The thumb may rest on the screen while the race is briefly frozen.
+func _accepts_thumb() -> bool:
+	return state == State.PLAYING or state == State.BOSS_INTRO or state == State.COUNTDOWN
+
+func _pause() -> void:
+	if state == State.COUNTDOWN:
+		state = State.PAUSED # keep prev_play_state from the first pause
+	elif state == State.PLAYING or state == State.BOSS_INTRO:
+		prev_play_state = state
+		state = State.PAUSED
+	else:
+		return
+	_release_pointer()
+	duel.shed_traffic()
+	sfx.set_suspended(true)
+	queue_redraw()
+
+func _resume() -> void:
+	if state == State.PAUSED:
+		state = State.COUNTDOWN
+		countdown_timer = COUNTDOWN_DURATION
+		_release_pointer()
+		sfx.set_suspended(false)
+		sfx.play_tick()
+
+# AGAIN on the result card. Two players both have to press it.
+func _again() -> void:
+	if duel.versus:
+		duel.again()
+	else:
+		_start_run()
+
+func _go_home() -> void:
+	duel.leave()
+	state = State.TITLE
+	world_zoom = 1.0
+	long_view_timer = 0.0
+	_release_pointer()
+	sfx.set_suspended(false)
+	sfx.set_music(SoundFX.MusicMode.NONE)
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			if sfx != null:
+				_pause()
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			if _accepts_thumb():
+				_pause()
+			elif state == State.TITLE:
+				get_tree().quit()
+			elif state != State.DYING:
+				_go_home()
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			if _handle_ui_tap(touch.position):
+				return
+			if state == State.PLAYING:
+				var now_ms := Time.get_ticks_msec()
+				if (now_ms - last_tap_ms) <= 285 or (pointer_down and touch.index != pointer_id):
+					_try_activate_boost()
+				last_tap_ms = now_ms
+			if _accepts_thumb() and pointer_id == -1:
+				_grab_pointer(touch.index, touch.position)
+		elif touch.index == pointer_id:
+			_release_pointer()
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if _accepts_thumb() and pointer_id == -1:
+			_grab_pointer(drag.index, drag.position) # swapped thumbs mid-race
+		elif drag.index == pointer_id and state != State.PLAYING:
+			pointer_last = drag.position
+		elif drag.index == pointer_id:
+			var dx := drag.position.x - pointer_last.x
+			pointer_last = drag.position
+			var steer_mult := float(_current_car()["handling"]) * (0.74 if flat_tire_timer > 0.0 else 1.0)
+			player_vx += dx * 25.0 * steer_mult
+			var dy_from_start := pointer_start.y - drag.position.y
+			drag_throttle = clampf(dy_from_start / 90.0, -1.0, 1.0)
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_P:
+			if state == State.PAUSED:
+				_resume()
+			else:
+				_pause()
+		elif event.keycode == KEY_ENTER or event.keycode == KEY_SPACE:
+			if state == State.TITLE:
+				_start_run()
+			elif (state == State.WIN or state == State.EMPTY) and result_time >= RESULT_LOCK:
+				_again()
+			elif state == State.PLAYING:
+				_try_activate_boost()
+		elif event.keycode == KEY_SHIFT:
+			if state == State.PLAYING:
+				_try_activate_boost()
+		elif event.keycode == KEY_V:
+			_cycle_style()
+
+func _handle_ui_tap(screen_pos: Vector2) -> bool:
+	if (state == State.WIN or state == State.EMPTY) and result_time < RESULT_LOCK:
+		return false
+	var pos := screen_pos - Vector2(_ox(), 0.0)
+	for id in tap_buttons.keys():
+		var rect: Rect2 = tap_buttons[id]
+		if rect.has_point(pos):
+			tap_buttons.clear() # one tap, one action: the next frame lays out fresh buttons
+			match id:
+				"pick_ev":
+					car_id = "volt_hatch"
+				"pick_gas":
+					car_id = "pony_gt"
+				"start":
+					_start_run()
+				"style_toggle":
+					_cycle_style()
+				"pause":
+					_pause()
+				"resume":
+					_resume()
+				"retry":
+					_again()
+				"vs_open":
+					duel.open_lobby()
+				"menu":
+					_go_home()
+				"sound_toggle":
+					_toggle_sound()
+				_:
+					duel.tap(str(id))
+			return true
+	return false
+
+func _process(delta: float) -> void:
+	duel.poll(delta)
+	var left := clampf(delta, 0.0, MAX_FRAME)
+	if slowmo_timer > 0.0 and state != State.PAUSED:
+		slowmo_timer = maxf(0.0, slowmo_timer - left)
+		left *= SLOWMO_RATE
+	while left > 0.00001:
+		var dt := minf(left, MAX_STEP)
+		_step(dt)
+		left -= dt
+	queue_redraw()
+
+func _step(delta: float) -> void:
+	_update_layout_metrics()
+	wave_time += delta
+	if shake > 0.0:
+		shake = maxf(0.0, shake - delta * 25.0)
+	if damage_flash > 0.0:
+		damage_flash = maxf(0.0, damage_flash - delta)
+
+	if state == State.TITLE or state == State.LOBBY:
+		world_zoom = lerpf(world_zoom, 1.0, minf(1.0, 4.0 * delta))
+		sfx.set_engine(false, 0.0, _is_ev(), false, false)
+		sfx.set_music(SoundFX.MusicMode.NONE)
+		scroll_offset = fmod(scroll_offset + 135.0 * delta, 96.0)
+		coast_phase += 135.0 * delta
+		_scroll_roadside(135.0 * delta)
+		return
+
+	# Prominent Center-Screen Boss Announcement PAUSES gameplay & plays Boss Fanfare!
+	if state == State.BOSS_INTRO:
+		sfx.set_engine(false, 0.0, _is_ev(), false, false)
+		boss_intro_timer -= delta
+		if boss_intro_timer <= 0.0:
+			state = State.PLAYING
+			_spawn_stage_boss()
+			sfx.set_music(SoundFX.MusicMode.BOSS_FIGHT)
+		return
+
+	if state == State.COUNTDOWN:
+		var before := ceili(countdown_timer / 0.5)
+		countdown_timer -= delta
+		if countdown_timer <= 0.0:
+			state = prev_play_state
+		elif ceili(countdown_timer / 0.5) < before:
+			sfx.play_tick()
+		return
+
+	if state == State.WIN and finish_roll > 0.0:
+		_roll_over_line(delta)
+		return
+
+	if state == State.WIN or state == State.EMPTY:
+		var t0 := result_time
+		result_time += delta
+		for i in 3:
+			var at := _star_time(i)
+			if stars[i] and t0 < at and result_time >= at:
+				sfx.play_star()
+
+	if hitstop_timer > 0.0:
+		hitstop_timer -= delta
+		return
+
+	if state == State.DYING:
+		_process_dying(delta)
+		return
+
+	if state != State.PLAYING:
+		sfx.set_engine(false, 0.0, _is_ev(), false, false)
+		return
+
+	run_time += delta
+	invuln_timer = maxf(0.0, invuln_timer - delta)
+	scrape_timer = maxf(0.0, scrape_timer - delta)
+	oil_slip_timer = maxf(0.0, oil_slip_timer - delta)
+	takedown_banner_timer = maxf(0.0, takedown_banner_timer - delta)
+
+	if flat_tire_timer > 0.0:
+		flat_tire_timer = maxf(0.0, flat_tire_timer - delta)
+		if randf() < 0.45:
+			_emit_smoke(player_x + 14.0, player_y + 22.0, 1, 5.5)
+		if randf() < 0.32:
+			_emit_sparks(player_x + 15.0, player_y + 24.0, 1, Color("#fbbf24"))
+		if flat_tire_timer <= 0.0:
+			sfx.play_tire_inflated()
+
+	if long_view_timer > 0.0:
+		long_view_timer = maxf(0.0, long_view_timer - delta)
+	var target_zoom := 0.64 if long_view_timer > 0.0 else 1.0
+	world_zoom = lerpf(world_zoom, target_zoom, minf(1.0, 3.2 * delta))
+
+	if takedown_streak_timer > 0.0:
+		takedown_streak_timer -= delta
+		if takedown_streak_timer <= 0.0:
+			takedown_streak = 0
+	if combo_timer > 0.0:
+		combo_timer -= delta
+		if combo_timer <= 0.0:
+			combo = 0
+
+	var car := _current_car()
+	var is_ev := _is_ev()
+	var max_spd: float = duel.top_speed() if duel.versus else float(car["max_speed"])
+	var accel := float(car["accel"])
+	var brake := float(car["brake"])
+	var handling := float(car["handling"])
+
+	var key_steer := Input.get_axis("ui_left", "ui_right")
+	if key_steer == 0.0:
+		if Input.is_key_pressed(KEY_A):
+			key_steer -= 1.0
+		if Input.is_key_pressed(KEY_D):
+			key_steer += 1.0
+	if key_steer != 0.0:
+		player_vx += key_steer * 1400.0 * handling * delta
+
+	var throttle := 0.3
+	if Input.is_action_pressed("ui_up") or Input.is_key_pressed(KEY_W):
+		throttle = 1.0
+	elif Input.is_action_pressed("ui_down") or Input.is_key_pressed(KEY_S):
+		throttle = -1.0
+	elif pointer_down:
+		throttle = drag_throttle
+	braking_visual = throttle < -0.12
+
+	var speed_cap := max_spd
+	if energy < 10.0:
+		speed_cap = minf(speed_cap, max_spd * 0.56)
+	if flat_tire_timer > 0.0:
+		speed_cap = minf(speed_cap, 124.0)
+
+	if boosting:
+		boost -= 32.0 * delta
+		speed_cap = (max_spd + 90.0) if flat_tire_timer <= 0.0 else 175.0
+		throttle = 1.0
+		braking_visual = false
+		if boost <= 0.0:
+			boost = 0.0
+			boosting = false
+
+	if throttle > 0.0:
+		speed += accel * throttle * (1.8 if boosting else 1.0) * delta
+	elif throttle < 0.0:
+		speed -= brake * absf(throttle) * delta
+	else:
+		speed -= 36.0 * delta
+	if speed > speed_cap:
+		speed = lerpf(speed, speed_cap, minf(1.0, 6.0 * delta))
+	speed = maxf(74.0, speed)
+	sfx.set_engine(true, speed / max_spd, is_ev, boosting, flat_tire_timer > 0.0)
+
+	if (throttle < -0.35 or oil_slip_timer > 0.0 or boosting) and randf() < 0.7:
+		var sk_col := Color(0.08, 0.1, 0.14, 0.34)
+		if boosting:
+			sk_col = Color(0.18, 0.88, 1.0, 0.32) if is_ev else Color(1.0, 0.45, 0.08, 0.32)
+		skid_marks.append({"x": player_x - 11.0, "y": player_y + 26.0, "life": 0.42, "col": sk_col})
+		skid_marks.append({"x": player_x + 11.0, "y": player_y + 26.0, "life": 0.42, "col": sk_col})
+
+	if oil_slip_timer > 0.0:
+		player_vx += sin(run_time * 20.0) * 880.0 * delta
+	if flat_tire_timer > 0.0:
+		player_vx += (sin(run_time * 22.0) * 460.0 + 165.0) * delta
+	var damp := 7.2 if (flat_tire_timer <= 0.0 and oil_slip_timer <= 0.0) else 2.8
+	player_vx = lerpf(player_vx, 0.0, minf(1.0, damp * delta))
+	player_vx = clampf(player_vx, -460.0, 460.0)
+	player_x += player_vx * delta
+	player_tilt = lerpf(player_tilt, clampf(player_vx / 480.0, -0.25, 0.25), minf(1.0, 12.0 * delta))
+
+	var min_x := ROAD_LEFT + PLAYER_W * 0.5 + 4.0
+	var max_x := ROAD_RIGHT - PLAYER_W * 0.5 - 4.0
+	if player_x < min_x:
+		player_x = min_x
+		if player_vx < -95.0:
+			_emit_sparks(player_x - PLAYER_W * 0.5, player_y, 5, Color("#fbbf24"))
+			speed = maxf(80.0, speed - 18.0)
+			_take_damage(0.2)
+		player_vx = absf(player_vx) * 0.28
+	elif player_x > max_x:
+		player_x = max_x
+		if player_vx > 95.0:
+			_emit_sparks(player_x + PLAYER_W * 0.5, player_y, 5, Color("#fbbf24"))
+			speed = maxf(80.0, speed - 18.0)
+			_take_damage(0.2)
+		player_vx = -absf(player_vx) * 0.28
+
+	var px_per_sec := speed * 2.45
+	var step_dist := speed * 0.24 * delta
+	distance += step_dist
+	score += int(round(step_dist * 3.8))
+	scroll_offset = fmod(scroll_offset + px_per_sec * delta, 96.0)
+	coast_phase += px_per_sec * delta
+	_scroll_roadside(px_per_sec * delta)
+
+	slipstream_active = false
+	for tc in traffic:
+		var dx := absf(float(tc["x"]) - player_x)
+		var dy := player_y - float(tc["y"])
+		if dx < 30.0 and dy > 54.0 and dy < 170.0:
+			slipstream_active = true
+			break
+	if duel.versus and duel.drafting():
+		slipstream_active = true
+
+	regen_active = is_ev and braking_visual and speed > 95.0
+	var drain := float(car["energy_drain"]) * (0.45 + 0.72 * (speed / max_spd))
+	if slipstream_active:
+		boost = minf(100.0, boost + 9.0 * delta)
+		if not is_ev:
+			drain *= float(car["draft_efficiency"])
+			speed = minf(max_spd + 18.0, speed + 30.0 * delta)
+	energy -= drain * delta
+	if regen_active:
+		energy += float(car["regen_rate"]) * 1.25 * delta
+		boost = minf(100.0, boost + 6.0 * delta)
+	energy = clampf(energy, 0.0, 100.0)
+
+	_update_spawners(delta)
+	_update_entities(delta, px_per_sec)
+	if duel.versus:
+		duel.step(delta)
+	_update_boss(delta)
+	_update_fx(delta, px_per_sec)
+
+	if state == State.PLAYING:
+		if distance >= GameData.STAGE_COAST_DISTANCE:
+			_finish_run(true, "FINISH!")
+		elif energy <= 0.0:
+			_begin_dying(false, "0% BATT" if is_ev else "NO FUEL")
+
+
+func _process_dying(delta: float) -> void:
+	dying_timer -= delta
+	var slow := 0.62 if dying_is_wreck else 0.85
+	var dt := delta * slow
+	speed = maxf(0.0, speed - (115.0 if dying_is_wreck else 90.0) * delta)
+	sfx.set_engine(speed > 15.0, (speed / 320.0) * 0.5, _is_ev(), false, true)
+
+	var px_per_sec := speed * 2.45
+	scroll_offset = fmod(scroll_offset + px_per_sec * dt, 96.0)
+	coast_phase += px_per_sec * dt
+	_scroll_roadside(px_per_sec * dt)
+
+	if dying_is_wreck:
+		dying_spin += dying_spin_vel * dt
+		dying_spin_vel = lerpf(dying_spin_vel, 0.0, minf(1.0, 2.2 * delta))
+		player_x = clampf(player_x + player_vx * dt, ROAD_LEFT - 10.0, ROAD_RIGHT + 10.0)
+		player_vx = lerpf(player_vx, 0.0, minf(1.0, 2.0 * delta))
+		if speed > 25.0 and randf() < 0.8:
+			skid_marks.append({"x": player_x - 10.0, "y": player_y + 10.0, "life": 0.9, "col": Color(0.05, 0.06, 0.08, 0.5)})
+			skid_marks.append({"x": player_x + 10.0, "y": player_y - 10.0, "life": 0.9, "col": Color(0.05, 0.06, 0.08, 0.5)})
+		if randf() < 0.55:
+			_emit_smoke(player_x + fx_rng.randf_range(-10.0, 10.0), player_y + fx_rng.randf_range(-12.0, 12.0), 1, fx_rng.randf_range(9.0, 16.0))
+		if dying_blast_stage == 0 and dying_timer < 1.4:
+			dying_blast_stage = 1
+			shake = 10.0
+			_emit_sparks(player_x, player_y, 20, Color("#f97316"))
+			_emit_smoke(player_x, player_y, 5, 16.0)
+			sfx.play_crash()
+			Input.vibrate_handheld(80)
+		elif dying_blast_stage == 1 and dying_timer < 0.72:
+			dying_blast_stage = 2
+			_emit_sparks(player_x, player_y, 12, Color("#fde047"))
+			_emit_smoke(player_x, player_y, 4, 18.0)
+	else:
+		player_x = lerpf(player_x, ROAD_LEFT + 22.0, minf(1.0, 1.8 * delta))
+		player_tilt = lerpf(player_tilt, -0.06, minf(1.0, 3.0 * delta))
+
+	for tc in traffic:
+		var rel_spd := (speed - float(tc["spd"])) * 2.45
+		tc["y"] = float(tc["y"]) + rel_spd * delta
+	for group in [pickups, hazards, emergency_scenes]:
+		for item in group:
+			item["y"] = float(item["y"]) + px_per_sec * dt
+	_update_fx(delta, px_per_sec)
+
+	if duel.versus:
+		duel.step(delta)
+	if dying_timer <= 0.0:
+		if duel.versus:
+			duel.respawn()
+		else:
+			_finish_run(false, fail_reason)
+
+func _finish_run(cleared: bool, reason := "") -> void:
+	state = State.WIN if cleared else State.EMPTY
+	fail_reason = reason
+	result_time = 0.0
+	tap_buttons.clear()
+	finish_roll = FINISH_ROLL if cleared else 0.0
+	roll_dist = 0.0
+	slowmo_timer = 0.0
+	stars = [cleared, cleared and boss_defeated, cleared and hearts >= STAR_HEARTS]
+	sfx.set_engine(false, 0.0, _is_ev(), false, false)
+	sfx.set_music(SoundFX.MusicMode.NONE)
+	if duel.versus: # kept apart from solo scores
+		last_run_summary = {}
+		duel.finished()
+		return
+	var team := str(_current_car()["team"])
+	if cleared:
+		score += int(energy * 25.0) + near_misses * 75 + int(hearts * 150.0)
+		sfx.play_win()
+	last_run_summary = save.record_run({
+		"cleared": cleared,
+		"car_id": car_id,
+		"team": team,
+		"score": score,
+		"time_ms": int(run_time * 1000.0),
+		"distance_m": int(distance),
+		"near_misses": near_misses,
+		"takedowns": takedowns,
+		"energy_pct": energy,
+		"stars": stars.count(true),
+	})
+
+# The race is already won and saved. The car just rolls on under the banner for a moment.
+func _roll_over_line(delta: float) -> void:
+	finish_roll -= delta
+	speed = lerpf(speed, 90.0, minf(1.0, 1.6 * delta))
+	player_vx = 0.0
+	player_tilt = lerpf(player_tilt, 0.0, minf(1.0, 8.0 * delta))
+	var px := speed * 2.45
+	roll_dist += speed * 0.24 * delta
+	scroll_offset = fmod(scroll_offset + px * delta, 96.0)
+	coast_phase += px * delta
+	_scroll_roadside(px * delta)
+	for tc in traffic:
+		tc["y"] = float(tc["y"]) + (speed - float(tc["spd"])) * 2.45 * delta
+	for group in [pickups, hazards, emergency_scenes]:
+		for item in group:
+			item["y"] = float(item["y"]) + px * delta
+	if fx_rng.randf() < 0.5:
+		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
+		_emit_sparks(fx_rng.randf_range(ROAD_LEFT, ROAD_RIGHT), player_y - fx_rng.randf_range(60.0, 330.0), 4, cols[fx_rng.randi_range(0, 3)])
+	if duel.versus:
+		duel.step(delta)
+	_update_fx(delta, px)
+
+func _star_time(i: int) -> float:
+	return 0.35 + float(i) * 0.32
+
+func _scroll_roadside(dy: float) -> void:
+	var wb := _world_bounds()
+	var bot_limit := wb.end.y + 120.0
+	var top_seed := wb.position.y - 90.0
+	for item in roadside_items:
+		item["y"] = float(item["y"]) + dy
+		if float(item["y"]) > bot_limit:
+			var kind := _roll_prop_kind()
+			item["y"] = top_seed - fx_rng.randf_range(0.0, 130.0)
+			item["kind"] = kind
+			item["offset"] = 10.0 if kind == "streetlight" else _prop_offset()
+			item["scale"] = fx_rng.randf_range(0.88, 1.28)
+			item["fronds"] = fx_rng.randi_range(6, 7)
+			item["lean"] = fx_rng.randf_range(-13.0, 13.0)
+			item["rot"] = fx_rng.randf_range(0.0, TAU)
+
+func _update_spawners(delta: float) -> void:
+	if duel.versus:
+		duel.update_spawners(delta)
+		return
+	var progress := clampf(distance / GameData.STAGE_COAST_DISTANCE, 0.0, 1.0)
+
+	# Trigger Center-Screen Gameplay-Pausing Boss Announcement at 80%!
+	if progress >= 0.80 and not boss_intro_done:
+		boss_intro_done = true
+		boss_intro_timer = BOSS_INTRO_DURATION
+		state = State.BOSS_INTRO
+		sfx.set_music(SoundFX.MusicMode.BOSS_INTRO)
+		Input.vibrate_handheld(110)
+		return
+
+	var boss_alive := bool(boss.get("active", false))
+	var max_cars := 1 if boss_alive else (3 if progress < 0.45 else 4)
+	spawn_timer -= delta
+	if spawn_timer <= 0.0 and traffic.size() < max_cars:
+		_spawn_traffic_car(progress, false)
+		spawn_timer = lerpf(1.95, 1.18, progress) + (0.85 if boss_alive else 0.0) + rng.randf_range(0.0, 0.35)
+
+	if speed < 158.0 and not boss_alive:
+		rear_spawn_timer -= delta
+		if rear_spawn_timer <= 0.0 and traffic.size() < max_cars + 1:
+			_spawn_traffic_car(progress, true)
+			rear_spawn_timer = rng.randf_range(2.3, 3.2)
+	else:
+		rear_spawn_timer = minf(rear_spawn_timer, 1.3)
+
+	hazard_timer -= delta
+	if hazard_timer <= 0.0 and hazards.size() < 2:
+		_spawn_hazard()
+		hazard_timer = lerpf(4.8, 3.4, progress) + rng.randf_range(0.0, 1.0)
+
+	if distance >= next_emergency_dist:
+		next_emergency_dist = distance + fx_rng.randf_range(1550.0, 2050.0)
+		_spawn_emergency_scene()
+
+	pickup_timer -= delta
+	var pity_needed := energy < 28.0 and (distance - last_pickup_dist) > 360.0
+	if (pickup_timer <= 0.0 or pity_needed) and pickups.size() < 3:
+		_spawn_pickup("energy")
+		pickup_timer = rng.randf_range(5.0, 6.8)
+		last_pickup_dist = distance
+
+	if not repair_spawned and progress >= 0.42 and progress <= 0.78 and hearts < MAX_HEARTS - 0.15:
+		repair_spawned = true
+		_spawn_pickup("repair")
+
+	view_pickup_timer -= delta
+	if view_pickup_timer <= 0.0 and long_view_timer <= 1.5:
+		_spawn_pickup("view")
+		view_pickup_timer = rng.randf_range(14.0, 18.0)
+
+func _spawn_emergency_scene() -> void:
+	var wb := _world_bounds()
+	emergency_scenes.append({
+		"y": wb.position.y - 120.0,
+		"is_ambulance": fx_rng.randf() < 0.55,
+		"crash_col": [Color("#eab308"), Color("#38bdf8"), Color("#f97316")][fx_rng.randi_range(0, 2)],
+		"smoke_t": 0.0,
+	})
+
+func _pick_archetype(progress: float, from_rear: bool) -> Dictionary:
+	if from_rear:
+		var fast_ids := [1, 2, 4, 6]
+		return GameData.TRAFFIC_ARCHETYPES[fast_ids[rng.randi_range(0, fast_ids.size() - 1)]]
+	var max_idx := 3 if progress < 0.18 else (GameData.TRAFFIC_ARCHETYPES.size() - 1)
+	var idx := rng.randi_range(0, max_idx)
+	if progress > 0.35 and rng.randf() < lerpf(0.14, 0.3, progress):
+		idx = 6 if rng.randf() < 0.65 else 7
+	return GameData.TRAFFIC_ARCHETYPES[idx]
+
+func _spawn_traffic_car(progress: float, from_rear: bool) -> void:
+	var wb := _world_bounds()
+	var lane := rng.randi_range(0, 3)
+	var lx := _lane_center(lane)
+	var sy := (wb.end.y + 75.0) if from_rear else minf(SPAWN_TOP_Y, wb.position.y - 70.0)
+	for tc in traffic:
+		if absf(float(tc["x"]) - lx) < 48.0 and absf(float(tc["y"]) - sy) < 180.0:
+			return
+	var arch := _pick_archetype(progress, from_rear)
+	var is_heavy := bool(arch.get("heavy", false))
+	var has_fsd := bool(arch.get("fsd", false))
+	var has_active_hothead := false
+	for tc in traffic:
+		if bool(tc.get("hothead", false)):
+			has_active_hothead = true
+			break
+	var is_hothead := (not from_rear) and (not is_heavy) and (not has_fsd) and (not has_active_hothead) and rng.randf() < 0.34
+	var spd := rng.randf_range(float(arch["speed_min"]), float(arch["speed_max"]))
+	if from_rear:
+		spd = maxf(speed + 68.0, rng.randf_range(212.0, 260.0))
+	var hp := 2 if is_hothead else int(arch.get("hp", 1))
+	traffic.append({
+		"x": lx,
+		"y": sy,
+		"target_x": lx,
+		"vx": 0.0,
+		"spin": 0.0,
+		"spin_vel": 0.0,
+		"shift_dir": (-1 if lane == 3 else (1 if lane == 0 else (-1 if rng.randf() < 0.5 else 1))),
+		"can_shift": (not from_rear) and (not is_hothead) and (not has_fsd) and rng.randf() < lerpf(0.16, 0.34, progress),
+		"shifted": false,
+		"telegraph": 0.0,
+		"w": arch["w"],
+		"h": arch["h"],
+		"shape": "sport" if is_hothead else str(arch["shape"]),
+		"color": Color("#1e293b") if is_hothead else arch["color"],
+		"roof": Color("#ef4444") if is_hothead else arch["roof"],
+		"team": arch["team"],
+		"arch": GameData.TRAFFIC_ARCHETYPES.find(arch),
+		"hp": hp,
+		"max_hp": hp,
+		"heavy": is_heavy,
+		"fsd": has_fsd,
+		"hothead": is_hothead,
+		"enraged": false,
+		"chase_timer": 0.0,
+		"ram_cd": 0.9,
+		"brake_flash": 0.0,
+		"from_rear": from_rear,
+		"shunted_timer": 0.0,
+		"wrecked": false,
+		"spd": spd,
+		"near_missed": false,
+		"roasted": false,
+		"hit_cd": 0.0,
+	})
+
+func _spawn_stage_boss() -> void:
+	boss_spawned = true
+	var wb := _world_bounds()
+	var boss_is_ev := not _is_ev()
+	var from_behind := (style_mode == "VECTOR")
+	var start_y := (wb.end.y + 85.0) if from_behind else (wb.position.y - 75.0)
+	var start_lane_x := _lane_center(0 if player_x > ROAD_LEFT + ROAD_W * 0.5 else 3)
+	boss = {
+		"active": true,
+		"is_ev": boss_is_ev,
+		"fsd": boss_is_ev,
+		"from_behind_intro": from_behind,
+		"hp": 5.0,
+		"max_hp": 5.0,
+		"x": start_lane_x,
+		"y": start_y,
+		"vx": 0.0,
+		"w": 40.0,
+		"h": 74.0,
+		"attack_cd": 1.9,
+		"telegraph": 0.0,
+		"lunge_dir": 0.0,
+		"lunge_timer": 0.0,
+		"stun_timer": 0.0,
+		"hit_cd": 0.0,
+		"spin": 0.0,
+	}
+
+func _spawn_hazard() -> void:
+	var wb := _world_bounds()
+	var lane := rng.randi_range(0, 3)
+	var lx := _lane_center(lane) + rng.randf_range(-10.0, 10.0)
+	var kind := "oil" if rng.randf() < 0.70 else "pothole"
+	hazards.append({
+		"kind": kind,
+		"x": lx,
+		"y": minf(SPAWN_TOP_Y, wb.position.y - 50.0),
+		"r": 24.0 if kind == "oil" else 19.0,
+		"seed": rng.randf_range(0.0, TAU),
+	})
+
+func _spawn_pickup(kind: String) -> void:
+	var wb := _world_bounds()
+	var lane := rng.randi_range(0, 3)
+	var lx := _lane_center(lane)
+	pickups.append({
+		"kind": kind,
+		"x": lx,
+		"y": minf(SPAWN_TOP_Y, wb.position.y - 60.0),
+		"is_ev": _is_ev(),
+		"w": 46.0,
+		"h": 52.0,
+		"pulse": 0.0,
+	})
+
+func _update_boss(delta: float) -> void:
+	if not bool(boss.get("active", false)):
+		return
+	boss["hit_cd"] = maxf(0.0, float(boss["hit_cd"]) - delta)
+	boss["stun_timer"] = maxf(0.0, float(boss["stun_timer"]) - delta)
+
+	if bool(boss.get("from_behind_intro", false)):
+		boss["y"] = float(boss["y"]) - 430.0 * delta
+		if float(boss["y"]) <= player_y - 72.0:
+			boss["from_behind_intro"] = false
+		return
+
+	var anger := 1.0 - (float(boss["hp"]) / float(boss["max_hp"]))
+	var desired_y := player_y - lerpf(82.0, 28.0, anger) + sin(run_time * 2.2) * 32.0
+	if float(boss["stun_timer"]) > 0.0:
+		boss["y"] = float(boss["y"]) + 40.0 * delta
+		boss["x"] = float(boss["x"]) + float(boss["vx"]) * delta
+		boss["vx"] = lerpf(float(boss["vx"]), 0.0, minf(1.0, 4.0 * delta))
+		boss["spin"] = lerpf(float(boss["spin"]), 0.0, minf(1.0, 7.0 * delta))
+	else:
+		boss["y"] = lerpf(float(boss["y"]), desired_y, minf(1.0, (2.3 + anger * 1.4) * delta))
+		boss["spin"] = clampf(float(boss["vx"]) / 520.0, -0.22, 0.22)
+
+		var dodge_x := 0.0
+		for hz in hazards:
+			var hy := float(hz["y"])
+			if hy < float(boss["y"]) and float(boss["y"]) - hy < 170.0 and absf(float(hz["x"]) - float(boss["x"])) < 44.0:
+				dodge_x = 85.0 if float(boss["x"]) < ROAD_LEFT + ROAD_W * 0.5 else -85.0
+				break
+
+		if float(boss["lunge_timer"]) > 0.0:
+			boss["lunge_timer"] = float(boss["lunge_timer"]) - delta
+			boss["x"] = float(boss["x"]) + float(boss["vx"]) * delta
+		elif float(boss["telegraph"]) > 0.0:
+			boss["telegraph"] = float(boss["telegraph"]) - delta
+			if float(boss["telegraph"]) <= 0.0:
+				boss["lunge_timer"] = 0.36
+				boss["vx"] = float(boss["lunge_dir"]) * lerpf(430.0, 560.0, anger)
+				sfx.play_shunt()
+		else:
+			var stalk_x := clampf(player_x + (56.0 if float(boss["x"]) >= player_x else -56.0) + dodge_x, ROAD_LEFT + 34.0, ROAD_RIGHT - 34.0)
+			var dx_stalk := stalk_x - float(boss["x"])
+			boss["vx"] = clampf(dx_stalk * (2.6 + anger * 1.6), -260.0, 260.0)
+			boss["x"] = float(boss["x"]) + float(boss["vx"]) * delta
+			boss["attack_cd"] = float(boss["attack_cd"]) - delta
+			if float(boss["attack_cd"]) <= 0.0 and absf(float(boss["y"]) - player_y) < 92.0:
+				boss["telegraph"] = lerpf(0.55, 0.38, anger)
+				boss["lunge_dir"] = 1.0 if player_x >= float(boss["x"]) else -1.0
+				boss["attack_cd"] = lerpf(2.5, 1.45, anger)
+
+	var b_min := ROAD_LEFT + float(boss["w"]) * 0.48
+	var b_max := ROAD_RIGHT - float(boss["w"]) * 0.48
+	if float(boss["x"]) < b_min or float(boss["x"]) > b_max:
+		boss["x"] = clampf(float(boss["x"]), b_min + 4.0, b_max - 4.0)
+		if float(boss["stun_timer"]) > 0.05 or float(boss["lunge_timer"]) > 0.0:
+			boss["lunge_timer"] = 0.0
+			boss["vx"] = -float(boss["vx"]) * 0.35
+			_damage_boss(1.0)
+		else:
+			boss["vx"] = 0.0
+
+	var dx := absf(player_x - float(boss["x"]))
+	var dy := absf(player_y - float(boss["y"]))
+	var hw := (PLAYER_W + float(boss["w"])) * 0.46
+	var hh := (PLAYER_H + float(boss["h"])) * 0.46
+	if dx < hw and dy < hh and float(boss["hit_cd"]) <= 0.0:
+		boss["hit_cd"] = 0.45
+		var push_dir := 1.0 if float(boss["x"]) >= player_x else -1.0
+		var player_whip := absf(player_vx) > 155.0 and dx > hw * 0.38
+		if boosting:
+			boss["vx"] = push_dir * 540.0
+			boss["stun_timer"] = 0.85
+			boss["lunge_timer"] = 0.0
+			boss["telegraph"] = 0.0
+			player_vx = -push_dir * 120.0
+			_damage_boss(1.5)
+		elif player_whip and float(boss["lunge_timer"]) <= 0.0:
+			boss["vx"] = push_dir * 460.0
+			boss["stun_timer"] = 0.75
+			boss["telegraph"] = 0.0
+			player_vx = -push_dir * 140.0
+			boost = minf(100.0, boost + 18.0)
+			shake = maxf(shake, 7.0)
+			_emit_sparks((player_x + float(boss["x"])) * 0.5, player_y, 12, Color("#fde047"))
+			sfx.play_shunt()
+			_damage_boss(0.5)
+		else:
+			player_vx = -push_dir * 260.0
+			boss["vx"] = push_dir * 140.0
+			boss["lunge_timer"] = 0.0
+			_take_damage(1.0)
+
+func _damage_boss(dmg: float) -> void:
+	if not bool(boss.get("active", false)):
+		return
+	boss["hp"] = maxf(0.0, float(boss["hp"]) - dmg)
+	boss["fsd"] = false
+	hitstop_timer = 0.08
+	shake = maxf(shake, 12.0)
+	score += int(300.0 * dmg)
+	boost = minf(100.0, boost + 28.0)
+	_emit_sparks(float(boss["x"]), float(boss["y"]), 20, Color("#fde047"))
+	sfx.play_takedown()
+	Input.vibrate_handheld(95)
+	if float(boss["hp"]) <= 0.01:
+		boss["active"] = false
+		boss_defeated = true
+		slowmo_timer = SLOWMO_TIME
+		sfx.set_music(SoundFX.MusicMode.SCENIC)
+		takedowns += 1
+		score += 1500
+		boost = 100.0
+		energy = minf(100.0, energy + 20.0)
+		_emit_sparks(float(boss["x"]), float(boss["y"]), 34, Color("#f97316"))
+		_emit_smoke(float(boss["x"]), float(boss["y"]), 8, 18.0)
+		takedown_banner_text = "BOSS KO!"
+		takedown_banner_sub = "+1500"
+		takedown_banner_timer = 1.6
+
+func _update_entities(delta: float, px_per_sec: float) -> void:
+	var wb := _world_bounds()
+	var is_ev := _is_ev()
+	var my_team := "EV" if is_ev else "GAS"
+
+	for i in range(emergency_scenes.size() - 1, -1, -1):
+		var es: Dictionary = emergency_scenes[i]
+		es["y"] = float(es["y"]) + px_per_sec * delta
+		es["smoke_t"] = float(es["smoke_t"]) + delta
+		if float(es["smoke_t"]) > 0.24:
+			es["smoke_t"] = 0.0
+			_emit_smoke(ROAD_LEFT - 42.0, float(es["y"]) - 28.0, 1, 8.0)
+		if float(es["y"]) > wb.end.y + 180.0:
+			emergency_scenes.remove_at(i)
+
+	for i in range(traffic.size() - 1, -1, -1):
+		var tc: Dictionary = traffic[i]
+		if bool(tc.get("mirror", false)):
+			duel.move_mirror(tc, delta)
+		else:
+			_drive_traffic(tc, i, delta)
+
+		# Subtle smoke wisp on damaged cars!
+		if not bool(tc["wrecked"]) and int(tc["hp"]) < int(tc["max_hp"]) and randf() < 0.14:
+			_emit_smoke(float(tc["x"]), float(tc["y"]) - 12.0, 1, 5.0)
+
+		var dx := absf(player_x - float(tc["x"]))
+		var dy := absf(player_y - float(tc["y"]))
+		var hw := (PLAYER_W + float(tc["w"])) * 0.45
+		var hh := (PLAYER_H + float(tc["h"])) * 0.45
+
+		if not bool(tc["wrecked"]) and dx < hw and dy < hh and float(tc["hit_cd"]) <= 0.0:
+			tc["hit_cd"] = 0.42
+			duel.claim(tc)
+			var push_sign := 1 if float(tc["x"]) >= player_x else -1
+			var push_dir := float(push_sign)
+			var hit_from_behind := float(tc["y"]) > player_y + 14.0 and float(tc["spd"]) > speed + 10.0
+			var bad_nose_angle := dx <= hw * 0.42 and float(tc["y"]) < player_y - 8.0 and not boosting
+			var hard_whip := absf(player_vx) >= 155.0
+
+			if bool(tc.get("hothead", false)) and not bool(tc.get("enraged", false)):
+				tc["enraged"] = true
+				tc["chase_timer"] = 9.0
+				sfx.play_horn()
+
+			if hit_from_behind and not boosting:
+				speed += 42.0
+				tc["spd"] = maxf(90.0, speed - 45.0)
+				tc["brake_flash"] = 0.6
+				tc["target_x"] = _lane_center(_nearest_lane(float(tc["x"])) + push_sign)
+				_take_damage(1.0)
+			elif boosting:
+				tc["fsd"] = false
+				tc["vx"] = push_dir * 580.0
+				tc["spin_vel"] = push_dir * 11.0
+				tc["shunted_timer"] = 1.4
+				player_vx = -push_dir * 95.0
+				_damage_traffic(tc, 2, "BOOST KO")
+			elif bool(tc["fsd"]) and not hard_whip:
+				player_vx = -push_dir * 260.0
+				tc["vx"] = push_dir * 85.0
+				tc["shunted_timer"] = 0.25
+				shake = maxf(shake, 7.0)
+				_emit_sparks((player_x + float(tc["x"])) * 0.5, player_y, 10, Color("#38bdf8"))
+				sfx.play_shunt()
+				_take_damage(0.6 if bad_nose_angle else 0.35)
+			elif bad_nose_angle:
+				player_vx -= push_dir * 180.0
+				speed = maxf(82.0, speed - 65.0)
+				tc["brake_flash"] = 0.45
+				_take_damage(1.0)
+			else:
+				# Side hit! Single-HP cars fly across lanes; Multi-HP / damaged cars get knocked cleanly into the NEXT LANE!
+				tc["fsd"] = false
+				tc["brake_flash"] = 0.55
+				player_vx = -push_dir * 135.0
+				boost = minf(100.0, boost + 16.0)
+				score += 80
+				shake = maxf(shake, 5.5)
+				_emit_sparks((player_x + float(tc["x"])) * 0.5, player_y, 10, Color("#fde047"))
+				sfx.play_shunt()
+				Input.vibrate_handheld(45)
+				if not hard_whip:
+					_take_damage(0.18)
+
+				var cur_lane := _nearest_lane(float(tc["x"]))
+				var desired_lane := cur_lane + push_sign
+				if int(tc["hp"]) > 1:
+					tc["hp"] = int(tc["hp"]) - 1
+					_emit_smoke(float(tc["x"]), float(tc["y"]), 2, 7.0)
+					if desired_lane < 0 or desired_lane > 3:
+						# Already in outer lane -> knocked straight into the guardrail!
+						tc["vx"] = push_dir * 420.0
+						tc["spin_vel"] = push_dir * 5.0
+						tc["shunted_timer"] = 0.85
+					else:
+						# Damaged car moves decisively into the NEXT LANE!
+						tc["target_x"] = _lane_center(desired_lane)
+						tc["spin"] = push_dir * 0.16
+						tc["shunted_timer"] = 0.0
+				else:
+					# 1-HP car or last-HP car: full shunt slide toward wall / next lane!
+					if hard_whip or desired_lane < 0 or desired_lane > 3:
+						tc["vx"] = push_dir * 510.0
+						tc["spin_vel"] = push_dir * 5.8
+						tc["shunted_timer"] = 1.35
+					else:
+						tc["target_x"] = _lane_center(desired_lane)
+						tc["spin"] = push_dir * 0.18
+		elif not bool(tc["wrecked"]) and not tc["near_missed"] and float(tc["y"]) > player_y + 6.0 and dy < 76.0 and dx < hw + 34.0:
+			tc["near_missed"] = true
+			near_misses += 1
+			combo += 1
+			combo_timer = 3.5
+			var bonus := 60 + combo * 15
+			score += bonus
+			boost = minf(100.0, boost + 18.0)
+			_emit_sparks((player_x + float(tc["x"])) * 0.5, player_y, 5, Color("#fef08a"))
+			sfx.play_near_miss(is_ev)
+			if str(tc["team"]) != my_team and not tc["roasted"] and fx_rng.randf() < 0.35:
+				tc["roasted"] = true
+				var lines: Array = GameData.EV_ROASTS if is_ev else GameData.GAS_ROASTS
+				var msg: String = str(lines[fx_rng.randi_range(0, lines.size() - 1)])
+				_add_popup(float(tc["x"]), float(tc["y"]) - 42.0, msg, Color("#f8fafc"), true)
+
+		if float(tc["y"]) > wb.end.y + 190.0 or float(tc["y"]) < wb.position.y - 260.0:
+			duel.left_view(tc)
+			traffic.remove_at(i)
+
+	for i in range(hazards.size() - 1, -1, -1):
+		var hz: Dictionary = hazards[i]
+		hz["y"] = float(hz["y"]) + px_per_sec * delta
+		if Vector2(player_x, player_y).distance_to(Vector2(float(hz["x"]), float(hz["y"]))) < float(hz["r"]) + 14.0:
+			var kind := str(hz.get("kind", "oil"))
+			if kind == "oil":
+				if oil_slip_timer <= 0.0:
+					oil_slip_timer = 0.78
+					speed = maxf(95.0, speed - 22.0)
+					shake = maxf(shake, 3.5)
+					sfx.play_oil_slip()
+			else:
+				hazards.remove_at(i)
+				if flat_tire_timer <= 0.0:
+					pothole_hits += 1
+					shake = maxf(shake, 4.5)
+					_emit_sparks(player_x + 14.0, player_y + 20.0, 6, Color("#a8a29e"))
+					if pothole_hits >= 3:
+						pothole_hits = 0
+						flat_tire_timer = FLAT_TIRE_DURATION
+						speed = minf(speed, 130.0)
+						sfx.play_tire_flat()
+						Input.vibrate_handheld(85)
+					else:
+						speed = maxf(92.0, speed - 16.0)
+						sfx.play_pothole()
+						Input.vibrate_handheld(30)
+				continue
+		if float(hz["y"]) > wb.end.y + 140.0:
+			hazards.remove_at(i)
+
+	for i in range(pickups.size() - 1, -1, -1):
+		var pk: Dictionary = pickups[i]
+		pk["y"] = float(pk["y"]) + px_per_sec * delta
+		pk["pulse"] = float(pk["pulse"]) + delta * 6.0
+		var dx := absf(player_x - float(pk["x"]))
+		var dy := absf(player_y - float(pk["y"]))
+		if dx < float(pk["w"]) * 0.65 + PLAYER_W * 0.45 and dy < float(pk["h"]) * 0.65 + PLAYER_H * 0.45:
+			var kind := str(pk.get("kind", "energy"))
+			if kind == "view":
+				long_view_timer = LONG_VIEW_DURATION
+				score += 120
+				sfx.play_long_view()
+				Input.vibrate_handheld(28)
+				_emit_sparks(float(pk["x"]), float(pk["y"]), 10, Color("#38bdf8"))
+			elif kind == "repair":
+				hearts = minf(MAX_HEARTS, hearts + 2.0)
+				pothole_hits = 0
+				flat_tire_timer = 0.0
+				sfx.play_heal()
+				Input.vibrate_handheld(40)
+				_emit_sparks(float(pk["x"]), float(pk["y"]), 12, Color("#4ade80"))
+			else:
+				var amount := 28.0 if is_ev else 30.0
+				energy = minf(100.0, energy + amount)
+				boost = minf(100.0, boost + 25.0)
+				score += 100
+				sfx.play_pickup(is_ev)
+				Input.vibrate_handheld(22)
+				_emit_sparks(float(pk["x"]), float(pk["y"]), 9, Color("#4ade80" if is_ev else "#fb923c"))
+			pickups.remove_at(i)
+		elif float(pk["y"]) > wb.end.y + 140.0:
+			pickups.remove_at(i)
+
+# One traffic car thinking and moving for itself.
+func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
+	tc["brake_flash"] = maxf(0.0, float(tc.get("brake_flash", 0.0)) - delta)
+
+	if bool(tc.get("enraged", false)) and not bool(tc["wrecked"]):
+		tc["chase_timer"] = float(tc["chase_timer"]) - delta
+		if float(tc["chase_timer"]) > 0.0:
+			var target_spd := speed + clampf((float(tc["y"]) - (player_y - 10.0)) * 0.65, -45.0, 55.0)
+			if target_spd < float(tc["spd"]) - 8.0:
+				tc["brake_flash"] = 0.25
+			tc["spd"] = lerpf(float(tc["spd"]), target_spd, minf(1.0, 3.8 * delta))
+		else:
+			tc["enraged"] = false
+
+	if not bool(tc["wrecked"]) and not bool(tc.get("enraged", false)):
+		_follow_traffic(tc, delta)
+
+	var rel_spd := (speed - float(tc["spd"])) * 2.45
+	if bool(tc["wrecked"]):
+		rel_spd = maxf(rel_spd, 340.0)
+	tc["y"] = float(tc["y"]) + rel_spd * delta
+	tc["hit_cd"] = maxf(0.0, float(tc["hit_cd"]) - delta)
+
+	if float(tc["shunted_timer"]) > 0.0 or bool(tc["wrecked"]):
+		tc["shunted_timer"] = maxf(0.0, float(tc["shunted_timer"]) - delta)
+		tc["x"] = float(tc["x"]) + float(tc["vx"]) * delta
+		tc["spin"] = float(tc["spin"]) + float(tc["spin_vel"]) * delta
+		if not bool(tc["wrecked"]) and float(tc["shunted_timer"]) <= 0.02:
+			tc["spin"] = 0.0
+			tc["spin_vel"] = 0.0
+		if randf() < 0.8:
+			skid_marks.append({"x": float(tc["x"]) - 8.0, "y": float(tc["y"]) + 14.0, "life": 0.5, "col": Color(0.08, 0.1, 0.14, 0.36)})
+		if not bool(tc["wrecked"]) and (float(tc["x"]) < ROAD_LEFT + float(tc["w"]) * 0.45 or float(tc["x"]) > ROAD_RIGHT - float(tc["w"]) * 0.45):
+			tc["x"] = clampf(float(tc["x"]), ROAD_LEFT + 14.0, ROAD_RIGHT - 14.0)
+			tc["vx"] = -float(tc["vx"]) * 0.25
+			_damage_traffic(tc, 2, "WALL KO")
+		if not bool(tc["wrecked"]):
+			for j in traffic.size():
+				if j == i:
+					continue
+				var other: Dictionary = traffic[j]
+				if bool(other["wrecked"]):
+					continue
+				if absf(float(tc["x"]) - float(other["x"])) < 36.0 and absf(float(tc["y"]) - float(other["y"])) < 62.0:
+					_damage_traffic(tc, 2, "CHAIN KO")
+					other["fsd"] = false
+					_damage_traffic(other, 2, "CHAIN KO")
+					break
+	else:
+		tc["spin"] = lerpf(float(tc["spin"]), 0.0, minf(1.0, 8.0 * delta))
+		if bool(tc["fsd"]):
+			for hz in hazards:
+				var hy := float(hz["y"])
+				if hy < float(tc["y"]) and float(tc["y"]) - hy < 130.0 and absf(float(hz["x"]) - float(tc["x"])) < 36.0:
+					var cur_l := _nearest_lane(float(tc["x"]))
+					var next_l := cur_l + 1 if cur_l < 2 else cur_l - 1
+					tc["target_x"] = _lane_center(next_l)
+					break
+
+		if bool(tc.get("enraged", false)):
+			tc["ram_cd"] = float(tc["ram_cd"]) - delta
+			if float(tc["ram_cd"]) <= 0.0 and absf(float(tc["y"]) - player_y) < 58.0:
+				tc["ram_cd"] = 1.25
+				sfx.play_horn()
+				tc["vx"] = (280.0 if player_x >= float(tc["x"]) else -280.0)
+				tc["shunted_timer"] = 0.28
+			else:
+				tc["target_x"] = clampf(player_x, ROAD_LEFT + 32.0, ROAD_RIGHT - 32.0)
+			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 3.4 * delta))
+		elif tc["can_shift"] and not tc["shifted"] and float(tc["y"]) > 40.0 and float(tc["y"]) < 360.0:
+			tc["telegraph"] = float(tc["telegraph"]) + delta
+			if float(tc["telegraph"]) > 0.7:
+				tc["shifted"] = true
+				var next_lane := clampi(_nearest_lane(float(tc["x"])) + int(tc["shift_dir"]), 0, 3)
+				tc["target_x"] = _lane_center(next_lane)
+				tc["brake_flash"] = 0.35
+			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 5.2 * delta))
+		else:
+			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 5.8 * delta))
+
+# Cars brake for the car ahead instead of driving through it.
+func _follow_traffic(tc: Dictionary, delta: float) -> void:
+	for other in traffic:
+		if is_same(other, tc) or bool(other["wrecked"]):
+			continue
+		var gap := float(tc["y"]) - float(other["y"]) - (float(tc["h"]) + float(other["h"])) * 0.5
+		if gap > -30.0 and gap < 46.0 and absf(float(tc["x"]) - float(other["x"])) < 34.0 and float(tc["spd"]) > float(other["spd"]) - 6.0:
+			tc["spd"] = lerpf(float(tc["spd"]), float(other["spd"]) - 6.0, minf(1.0, 9.0 * delta))
+			tc["brake_flash"] = maxf(float(tc["brake_flash"]), 0.15)
+
+func _damage_traffic(tc: Dictionary, dmg: int, reason: String) -> void:
+	if bool(tc["wrecked"]):
+		return
+	duel.claim(tc)
+	tc["hp"] = int(tc["hp"]) - dmg
+	if int(tc["hp"]) > 0:
+		shake = maxf(shake, 8.0)
+		_emit_sparks(float(tc["x"]), float(tc["y"]), 12, Color("#fde047"))
+		sfx.play_shunt()
+		return
+	_trigger_takedown(tc, reason)
+
+func _trigger_takedown(tc: Dictionary, reason: String) -> void:
+	if bool(tc["wrecked"]):
+		return
+	tc["wrecked"] = true
+	takedowns += 1
+	takedown_streak += 1
+	takedown_streak_timer = 6.0
+	var is_heavy := bool(tc.get("heavy", false))
+	var is_hot := bool(tc.get("hothead", false))
+	var base_pts := 500 if (is_heavy or is_hot) else 250
+	var pts := base_pts * takedown_streak
+	score += pts
+	boost = minf(100.0, boost + (60.0 if (is_heavy or is_hot) else 45.0))
+	energy = minf(100.0, energy + 8.0)
+	hitstop_timer = 0.085
+	shake = 13.0
+	_emit_sparks(float(tc["x"]), float(tc["y"]), 22, Color("#fde047"))
+	_emit_smoke(float(tc["x"]), float(tc["y"]), 4, 12.0)
+	sfx.play_takedown()
+	Input.vibrate_handheld(110)
+	takedown_banner_text = reason
+	takedown_banner_sub = "+%d" % pts
+	takedown_banner_timer = 1.1
+
+func _emit_sparks(x: float, y: float, count: int, col: Color) -> void:
+	for _i in count:
+		var ang := fx_rng.randf_range(0.0, TAU)
+		var spd := fx_rng.randf_range(110.0, 310.0)
+		sparks.append({
+			"x": x,
+			"y": y,
+			"vx": cos(ang) * spd,
+			"vy": sin(ang) * spd,
+			"size": fx_rng.randf_range(2.2, 5.0),
+			"streak": fx_rng.randf() < 0.62,
+			"life": fx_rng.randf_range(0.16, 0.36),
+			"max_life": 0.36,
+			"col": col,
+		})
+
+func _emit_smoke(x: float, y: float, count: int, radius: float) -> void:
+	for _i in count:
+		smoke_puffs.append({
+			"x": x + fx_rng.randf_range(-4.0, 4.0),
+			"y": y + fx_rng.randf_range(-4.0, 4.0),
+			"vx": fx_rng.randf_range(-24.0, 24.0),
+			"vy": fx_rng.randf_range(-55.0, -20.0),
+			"r": radius * fx_rng.randf_range(0.75, 1.25),
+			"life": 0.65,
+			"max_life": 0.65,
+		})
+
+func _add_popup(x: float, y: float, text: String, col: Color, bubble: bool) -> void:
+	popups.append({
+		"x": clampf(x, 60.0, W - 60.0),
+		"y": y,
+		"text": text,
+		"col": col,
+		"bubble": bubble,
+		"life": 0.95 if bubble else 0.65,
+		"max_life": 0.95 if bubble else 0.65,
+	})
+
+func _update_fx(delta: float, px_per_sec: float) -> void:
+	for i in range(sparks.size() - 1, -1, -1):
+		var sp: Dictionary = sparks[i]
+		sp["x"] = float(sp["x"]) + float(sp["vx"]) * delta
+		sp["y"] = float(sp["y"]) + float(sp["vy"]) * delta
+		sp["life"] = float(sp["life"]) - delta
+		if float(sp["life"]) <= 0.0:
+			sparks.remove_at(i)
+
+	for i in range(smoke_puffs.size() - 1, -1, -1):
+		var sm: Dictionary = smoke_puffs[i]
+		sm["x"] = float(sm["x"]) + float(sm["vx"]) * delta
+		sm["y"] = float(sm["y"]) + (float(sm["vy"]) + px_per_sec * 0.35) * delta
+		sm["r"] = float(sm["r"]) + 14.0 * delta
+		sm["life"] = float(sm["life"]) - delta
+		if float(sm["life"]) <= 0.0:
+			smoke_puffs.remove_at(i)
+
+	for i in range(popups.size() - 1, -1, -1):
+		var pp: Dictionary = popups[i]
+		pp["y"] = float(pp["y"]) - (28.0 if pp["bubble"] else 44.0) * delta
+		pp["life"] = float(pp["life"]) - delta
+		if float(pp["life"]) <= 0.0:
+			popups.remove_at(i)
+
+	var wb := _world_bounds()
+	var scroll_dy := px_per_sec * delta
+	for i in range(skid_marks.size() - 1, -1, -1):
+		var sk: Dictionary = skid_marks[i]
+		sk["y"] = float(sk["y"]) + scroll_dy
+		sk["life"] = float(sk["life"]) - delta
+		if float(sk["life"]) <= 0.0 or float(sk["y"]) > wb.end.y + 80.0:
+			skid_marks.remove_at(i)
+
+# ─── RENDERING ────────────────────────────────────────────────────────────────
+
+func _draw() -> void:
+	tap_buttons.clear()
+	var pal := _pal()
+	var sx := fx_rng.randf_range(-shake, shake) if shake > 0.2 else 0.0
+	var sy := fx_rng.randf_range(-shake, shake) if shake > 0.2 else 0.0
+	shake_offset = Vector2(sx, sy)
+
+	_set_world_transform()
+	_draw_environment(pal)
+	_draw_emergency_scenes()
+	_draw_skid_marks()
+	_draw_hazards()
+	_draw_pickups()
+	_draw_traffic()
+	_draw_boss()
+	duel.draw_rival()
+	var racing := state != State.TITLE and state != State.LOBBY
+	if racing:
+		_draw_player()
+	_draw_finish_banner()
+	_draw_smoke()
+	_draw_streetlight_glows()
+	_draw_gulls()
+	_draw_sparks()
+	_draw_popups()
+
+	_set_ui_transform()
+	_draw_speed_lines()
+	_draw_damage_vignette()
+	_draw_telegraphs()
+	if racing:
+		_draw_progress_bar(pal)
+		_draw_top_bar_hud()
+	_draw_takedown_banner()
+	_draw_first_race_hint()
+
+	if state == State.BOSS_INTRO:
+		_draw_boss_intro_modal()
+	elif state == State.TITLE:
+		_draw_title_overlay(pal)
+	elif state == State.LOBBY:
+		duel.draw_lobby()
+	elif state == State.PAUSED:
+		_draw_pause_overlay(pal)
+	elif state == State.COUNTDOWN:
+		_draw_countdown()
+	elif (state == State.WIN and finish_roll <= 0.0) or state == State.EMPTY:
+		_draw_result_overlay()
+
+func _draw_environment(pal: Dictionary) -> void:
+	var wb := _world_bounds()
+	var x_left := wb.position.x
+	var x_right := wb.end.x
+	var y_top := wb.position.y
+	var y_bot := wb.end.y
+	var span_h := y_bot - y_top
+
+	draw_rect(Rect2(x_left, y_top, ROAD_LEFT - x_left, span_h), pal["sand"])
+	var dune_step := 44.0
+	var dune_poly := PackedVector2Array([Vector2(x_left, y_top)])
+	for yi in range(int(y_top / dune_step) - 1, int(y_bot / dune_step) + 2):
+		var wy := float(yi) * dune_step
+		var dx := ROAD_LEFT - 46.0 + sin((wy - coast_phase) * 0.0075) * 18.0
+		dune_poly.append(Vector2(dx, wy))
+	dune_poly.append(Vector2(x_left, y_bot))
+	draw_colored_polygon(dune_poly, pal["sand_dune"])
+	draw_rect(Rect2(ROAD_LEFT - 10.0, y_top, 10.0, span_h), pal["sand_wet"])
+
+	draw_rect(Rect2(ROAD_RIGHT, y_top, x_right - ROAD_RIGHT, span_h), pal["ocean_deep"])
+	var shore_step := 34.0
+	var n_steps := int(span_h / shore_step) + 3
+
+	var azure_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
+	var mid_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
+	var shallow_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
+	var wet_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
+	var dry_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
+	var foam_outer := PackedVector2Array()
+	var foam_inner := PackedVector2Array()
+
+	for s_i in n_steps:
+		var wy := y_top + float(s_i) * shore_step
+		var world_y := wy - coast_phase
+		var cove := sin(world_y * 0.0065) * 13.0 + cos(world_y * 0.015) * 5.0
+		var swell := sin(wy * 0.025 + wave_time * 2.0) * 4.2 + cos(wy * 0.055 - wave_time * 1.4) * 2.2
+
+		var dry_x := ROAD_RIGHT + 18.0 + cove * 0.7
+		var wet_x := dry_x + 11.0 + swell * 0.35
+		var sh_x := wet_x + 24.0 + swell
+		var mid_x := sh_x + 30.0 + cove * 0.4
+		var az_x := mid_x + 48.0
+
+		dry_poly.append(Vector2(dry_x, wy))
+		wet_poly.append(Vector2(wet_x, wy))
+		shallow_poly.append(Vector2(sh_x, wy))
+		mid_poly.append(Vector2(mid_x, wy))
+		azure_poly.append(Vector2(az_x, wy))
+		foam_inner.append(Vector2(wet_x + 2.0 + swell * 0.5, wy))
+		foam_outer.append(Vector2(sh_x - 2.0 + swell * 0.4, wy))
+
+	var last_y := y_top + float(n_steps - 1) * shore_step
+	azure_poly.append(Vector2(ROAD_RIGHT, last_y))
+	mid_poly.append(Vector2(ROAD_RIGHT, last_y))
+	shallow_poly.append(Vector2(ROAD_RIGHT, last_y))
+	wet_poly.append(Vector2(ROAD_RIGHT, last_y))
+	dry_poly.append(Vector2(ROAD_RIGHT, last_y))
+
+	draw_colored_polygon(azure_poly, pal["ocean_azure"])
+	draw_colored_polygon(mid_poly, pal["ocean_mid"])
+	draw_colored_polygon(shallow_poly, pal["water_shallow"])
+	draw_colored_polygon(wet_poly, pal["sand_wet"])
+	draw_colored_polygon(dry_poly, pal["sand"])
+
+	for i in range(foam_inner.size() - 1):
+		draw_line(foam_inner[i], foam_inner[i + 1], pal["foam"], 3.8)
+		if i % 2 == 0:
+			draw_line(foam_outer[i], foam_outer[i + 1], Color(pal["foam"], 0.52), 2.2)
+
+	var glint_span := int(maxf(120.0, x_right - ROAD_RIGHT - 90.0))
+	for s_i in 16 + int(_ox() / 12.0):
+		var sy := fmod(float(s_i) * 149.0 + coast_phase * 0.72, span_h) + y_top
+		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span)
+		var sw := 9.0 + float((s_i * 11) % 14)
+		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
+
+	_draw_boats(pal, y_top, span_h)
+
+	draw_rect(Rect2(ROAD_LEFT, y_top, ROAD_W, span_h), pal["road"])
+	draw_rect(Rect2(ROAD_LEFT, y_top, 6.0, span_h), pal["road_shoulder"])
+	draw_rect(Rect2(ROAD_RIGHT - 6.0, y_top, 6.0, span_h), pal["road_shoulder"])
+	draw_line(Vector2(ROAD_LEFT + 6.0, y_top), Vector2(ROAD_LEFT + 6.0, y_bot), Color(pal["lane"], 0.72), 2.0)
+	draw_line(Vector2(ROAD_RIGHT - 6.0, y_top), Vector2(ROAD_RIGHT - 6.0, y_bot), Color(pal["lane"], 0.72), 2.0)
+
+	var lane_w := ROAD_W / 4.0
+	for lane in range(1, 4):
+		var lx := ROAD_LEFT + float(lane) * lane_w
+		for y_idx in range(int(y_top / 96.0) - 1, int(y_bot / 96.0) + 2):
+			var ly := float(y_idx) * 96.0 + scroll_offset
+			var lcol: Color = pal["lane"]
+			if lane == 2 and _is_dark():
+				lcol = Color("#f59e0b")
+			draw_rect(Rect2(lx - 2.0, ly, 4.0, 40.0), Color(lcol, 0.82))
+
+	var remaining: float = float(GameData.STAGE_COAST_DISTANCE) - distance
+	if remaining < 420.0 and state != State.TITLE:
+		var fy := _finish_y()
+		var sq := 20.0
+		var cols := int(ROAD_W / sq) + 1
+		for r in 2:
+			for c in cols:
+				var col := Color.WHITE if (r + c) % 2 == 0 else Color("#0f172a")
+				draw_rect(Rect2(ROAD_LEFT + float(c) * sq, fy + float(r) * sq, sq, sq), col)
+
+	for item in roadside_items:
+		var iy := float(item["y"])
+		if iy < y_top - 60.0 or iy > y_bot + 60.0:
+			continue
+		var sc := float(item["scale"])
+		var ix := ROAD_LEFT - 14.0 - float(item["offset"])
+		var kind := str(item["kind"])
+		match kind:
+			"palm", "palm_small":
+				_draw_lush_palm(ix, iy, sc * (0.76 if kind == "palm_small" else 1.12), int(item["fronds"]), float(item["lean"]), float(item["rot"]), pal)
+			"streetlight":
+				if _is_dark():
+					# Slim, subtle, understated scenic lamp post
+					var base_x := ROAD_LEFT - 7.0
+					draw_line(Vector2(base_x, iy), Vector2(ROAD_LEFT + 10.0, iy), Color(0.32, 0.38, 0.48, 0.85), 2.2)
+					draw_circle(Vector2(base_x, iy), 2.6, Color("#334155"))
+					draw_circle(Vector2(ROAD_LEFT + 11.0, iy), 2.0, Color(1.0, 0.92, 0.72, 0.9))
+			"bush":
+				draw_circle(Vector2(ix + 4.0, iy + 4.0), 10.5 * sc, Color(0, 0, 0, 0.16))
+				draw_circle(Vector2(ix, iy), 9.5 * sc, pal["palm_dark"])
+				draw_circle(Vector2(ix - 6.0 * sc, iy + 2.5), 7.0 * sc, pal["palm_leaf"])
+				draw_circle(Vector2(ix + 5.5 * sc, iy + 2.0), 6.5 * sc, pal["palm_leaf"])
+				draw_circle(Vector2(ix - 1.0 * sc, iy - 2.5 * sc), 5.2 * sc, pal["palm_leaf"].lightened(0.16))
+			"rock":
+				draw_circle(Vector2(ix + 2.5, iy + 3.0), 8.0 * sc, Color(0, 0, 0, 0.14))
+				draw_circle(Vector2(ix, iy), 7.5 * sc, Color("#78716c"))
+				draw_circle(Vector2(ix - 2.0 * sc, iy - 1.5 * sc), 4.5 * sc, Color("#a8a29e"))
+			"umbrella":
+				var ucol: Color = item["color"]
+				draw_circle(Vector2(ix + 4.0, iy + 4.5), 12.5 * sc, Color(0, 0, 0, 0.18))
+				draw_circle(Vector2(ix, iy), 12.0 * sc, ucol)
+				draw_arc(Vector2(ix, iy), 12.0 * sc, 0.0, PI * 0.5, 6, Color.WHITE, 3.0 * sc)
+				draw_arc(Vector2(ix, iy), 12.0 * sc, PI, PI * 1.5, 6, Color.WHITE, 3.0 * sc)
+				draw_circle(Vector2(ix, iy), 2.5 * sc, Color.WHITE)
+
+func _finish_y() -> float:
+	return player_y - (GameData.STAGE_COAST_DISTANCE - distance - roll_dist) * PX_PER_M
+
+# A banner over the road, one poles-width past the painted line. Cars pass underneath.
+func _draw_finish_banner() -> void:
+	if state == State.TITLE or GameData.STAGE_COAST_DISTANCE - distance > 420.0:
+		return
+	var y := _finish_y() - 46.0
+	draw_rect(Rect2(ROAD_LEFT - 12.0, y + 26.0, ROAD_W + 24.0, 10.0), Color(0, 0, 0, 0.2))
+	for x: float in [ROAD_LEFT - 12.0, ROAD_RIGHT + 12.0]:
+		draw_circle(Vector2(x + 3.0, y + 18.0), 8.0, Color(0, 0, 0, 0.22))
+		draw_circle(Vector2(x, y + 13.0), 7.5, Color("#e2e8f0"))
+		draw_circle(Vector2(x, y + 13.0), 3.5, Color("#64748b"))
+	draw_rect(Rect2(ROAD_LEFT - 12.0, y, ROAD_W + 24.0, 26.0), Color("#0f172a"))
+	draw_rect(Rect2(ROAD_LEFT - 12.0, y, (ROAD_W + 24.0) * 0.5, 3.0), Color("#22d3ee"))
+	draw_rect(Rect2(W * 0.5, y, (ROAD_W + 24.0) * 0.5, 3.0), Color("#f97316"))
+	draw_string(ThemeDB.fallback_font, Vector2(ROAD_LEFT, y + 21.0), "FINISH", HORIZONTAL_ALIGNMENT_CENTER, ROAD_W, 17, Color("#f8fafc"))
+
+# One small sailboat now and then. Decoration only, placed from the scroll position.
+func _draw_boats(pal: Dictionary, y_top: float, span_h: float) -> void:
+	var gap := 2600.0
+	var y := fmod(coast_phase * 0.93 + 1500.0, gap) + y_top - 60.0
+	if y > y_top + span_h + 60.0:
+		return
+	var x := ROAD_RIGHT + 71.0 + _ox() * 0.45 + sin(wave_time * 0.5) * 2.0
+	var bob := sin(wave_time * 1.7) * 0.05
+	var hull := PackedVector2Array()
+	var sail := PackedVector2Array()
+	for p: Vector2 in [Vector2(0, -17), Vector2(5.5, -5), Vector2(5, 12), Vector2(-5, 12), Vector2(-5.5, -5)]:
+		hull.append(Vector2(x, y) + p.rotated(bob))
+	for p: Vector2 in [Vector2(0, -11), Vector2(11, 5), Vector2(0, 8)]:
+		sail.append(Vector2(x, y) + p.rotated(bob))
+	draw_line(Vector2(x - 4.0, y + 15.0), Vector2(x - 9.0, y + 34.0), Color(pal["foam"], 0.5), 2.0)
+	draw_line(Vector2(x + 4.0, y + 15.0), Vector2(x + 9.0, y + 34.0), Color(pal["foam"], 0.5), 2.0)
+	draw_colored_polygon(hull, Color("#9a5b34"))
+	draw_colored_polygon(sail, Color("#fffaf0"))
+
+# Three gulls gliding along the beach, away from the road so they never hide anything.
+func _draw_gulls() -> void:
+	if _is_dark():
+		return
+	var wb := _world_bounds()
+	var y := fmod(coast_phase * 0.6 + 900.0, 3100.0) + wb.position.y - 80.0
+	if y > wb.end.y + 80.0:
+		return
+	for i in 3:
+		var p := Vector2(ROAD_LEFT - 56.0 + sin(wave_time * 0.4) * 8.0 + float(i - 1) * 17.0, y + absf(float(i - 1)) * 18.0)
+		var flap := sin(wave_time * 5.0 + float(i) * 1.3) * 2.6
+		draw_line(p + Vector2(-7, 13.0), p + Vector2(9, 13.0), Color(0, 0, 0, 0.1), 3.0)
+		draw_polyline(PackedVector2Array([p + Vector2(-9, 3.0 - flap), p + Vector2(-4, -1), p, p + Vector2(4, -1), p + Vector2(9, 3.0 - flap)]), Color.WHITE, 2.4)
+
+func _draw_lush_palm(ix: float, iy: float, sc: float, fronds: int, lean: float, base_rot: float, pal: Dictionary) -> void:
+	var p0 := Vector2(ix, iy + 10.0 * sc)
+	var p1 := Vector2(ix + lean * 0.28, iy - 3.0 * sc)
+	var p2 := Vector2(ix + lean * 0.68, iy - 17.0 * sc)
+	draw_circle(Vector2(p2.x + 9.0 * sc, iy + 6.0 * sc), 18.0 * sc, Color(0, 0, 0, 0.17))
+	draw_line(p0, p1, pal["palm_trunk"].darkened(0.18), 6.6 * sc)
+	draw_line(p1, p2, pal["palm_trunk"], 5.0 * sc)
+	draw_circle(p2, 9.0 * sc, pal["palm_dark"])
+	draw_circle(p2 + Vector2(-2.2 * sc, 2.5 * sc), 2.4 * sc, Color("#5c3a21"))
+	draw_circle(p2 + Vector2(2.2 * sc, 2.2 * sc), 2.3 * sc, Color("#6b4423"))
+	var rot := base_rot + sin(wave_time * 0.9 + iy * 0.01) * 0.006
+	for k in fronds:
+		var ang := rot + float(k) * (TAU / float(fronds))
+		var dir := Vector2(cos(ang), sin(ang))
+		var perp := Vector2(-dir.y, dir.x)
+		var tip := p2 + dir * 23.0 * sc + Vector2(cos(ang + 0.22), sin(ang + 0.22)) * 4.0 * sc
+		var leaf := PackedVector2Array([
+			p2,
+			p2 + dir * 10.0 * sc + perp * 4.6 * sc,
+			tip,
+			p2 + dir * 10.0 * sc - perp * 3.4 * sc,
+		])
+		draw_colored_polygon(leaf, pal["palm_leaf"] if k % 2 == 0 else pal["palm_leaf"].lightened(0.1))
+		draw_line(p2, tip, pal["palm_dark"], 1.4 * sc)
+	draw_circle(p2, 3.6 * sc, pal["palm_leaf"].lightened(0.14))
+
+func _draw_emergency_scenes() -> void:
+	var strobe_red := sin(wave_time * 18.0) > 0.0
+	for es in emergency_scenes:
+		var ey := float(es["y"])
+		for c_i in 3:
+			var cy := ey - 48.0 + float(c_i) * 46.0
+			draw_circle(Vector2(ROAD_LEFT - 12.0, cy), 4.0, Color("#f97316"))
+			draw_circle(Vector2(ROAD_LEFT - 12.0, cy), 1.6, Color.WHITE)
+
+		_draw_car_shape(ROAD_LEFT - 44.0, ey - 26.0, 32.0, 58.0, Color(es["crash_col"]).darkened(0.25), Color("#1e293b"), -0.42, false, false, "sedan")
+		if strobe_red:
+			draw_circle(Vector2(ROAD_LEFT - 34.0, ey - 48.0), 3.5, Color("#f59e0b"))
+
+		if bool(es["is_ambulance"]):
+			_draw_car_shape(ROAD_LEFT - 38.0, ey + 42.0, 38.0, 72.0, Color("#f8fafc"), Color("#ef4444"), 0.16, false, false, "van")
+			draw_rect(Rect2(ROAD_LEFT - 41.0, ey + 38.0, 6.0, 16.0), Color("#dc2626"))
+			draw_rect(Rect2(ROAD_LEFT - 46.0, ey + 43.0, 16.0, 6.0), Color("#dc2626"))
+		else:
+			_draw_car_shape(ROAD_LEFT - 38.0, ey + 40.0, 34.0, 64.0, Color("#0f172a"), Color("#f8fafc"), 0.18, false, false, "sedan")
+		var s_col := Color(0.95, 0.15, 0.2, 0.36) if strobe_red else Color(0.15, 0.55, 1.0, 0.36)
+		draw_circle(Vector2(ROAD_LEFT - 38.0, ey + 32.0), 20.0, s_col)
+		draw_rect(Rect2(ROAD_LEFT - 46.0, ey + 29.0, 8.0, 4.5), Color("#ef4444") if strobe_red else Color("#1e293b"))
+		draw_rect(Rect2(ROAD_LEFT - 38.0, ey + 29.0, 8.0, 4.5), Color("#1e293b") if strobe_red else Color("#3b82f6"))
+
+func _draw_streetlight_glows() -> void:
+	# Subtle, scenic night ambiance — soft warm wash that lets the ocean & road breathe!
+	if not _is_dark():
+		return
+	var wb := _world_bounds()
+	for item in roadside_items:
+		if str(item["kind"]) != "streetlight":
+			continue
+		var iy := float(item["y"])
+		if iy < wb.position.y - 110.0 or iy > wb.end.y + 110.0:
+			continue
+		var lamp_pos := Vector2(ROAD_LEFT + 14.0, iy)
+		draw_circle(lamp_pos, 84.0, Color(1.0, 0.8, 0.42, 0.042))
+		draw_circle(lamp_pos, 42.0, Color(1.0, 0.88, 0.58, 0.068))
+
+func _draw_skid_marks() -> void:
+	for sk in skid_marks:
+		var a := clampf(float(sk["life"]) / 0.45, 0.0, 1.0)
+		var col: Color = sk["col"]
+		draw_rect(Rect2(float(sk["x"]) - 2.5, float(sk["y"]) - 7.0, 5.0, 14.0), Color(col.r, col.g, col.b, col.a * a))
+
+func _draw_hazards() -> void:
+	for hz in hazards:
+		var x := float(hz["x"])
+		var y := float(hz["y"])
+		var r := float(hz["r"])
+		var kind := str(hz.get("kind", "oil"))
+		if kind == "oil":
+			draw_circle(Vector2(x - 4.0, y + 2.0), r * 0.85, Color("#090d14"))
+			draw_circle(Vector2(x + 6.0, y - 3.0), r * 0.72, Color("#090d14"))
+			draw_circle(Vector2(x, y), r * 0.78, Color("#111827"))
+			draw_circle(Vector2(x - 4.0, y - 3.0), r * 0.35, Color(0.38, 0.28, 0.62, 0.55))
+			draw_circle(Vector2(x + 4.0, y + 2.0), r * 0.22, Color(0.16, 0.65, 0.72, 0.45))
+		else:
+			var s := float(hz.get("seed", 0.0))
+			var rim := PackedVector2Array()
+			var core := PackedVector2Array()
+			for k in 7:
+				var ang := s + float(k) * (TAU / 7.0)
+				var rad := r * (0.82 + 0.25 * sin(float(k) * 2.3 + s))
+				rim.append(Vector2(x, y) + Vector2(cos(ang), sin(ang)) * rad)
+				core.append(Vector2(x, y + 1.5) + Vector2(cos(ang), sin(ang)) * (rad * 0.66))
+			draw_colored_polygon(rim, Color("#272a30"))
+			draw_colored_polygon(core, Color("#0b0e14"))
+			draw_polyline(PackedVector2Array([rim[0], rim[1], rim[2], rim[3]]), Color("#64748b"), 1.8)
+
+func _draw_pickups() -> void:
+	for pk in pickups:
+		var x := float(pk["x"])
+		var y := float(pk["y"])
+		var pulse := 0.86 + 0.14 * sin(float(pk["pulse"]))
+		var kind := str(pk.get("kind", "energy"))
+		if kind == "view":
+			_draw_drone_pickup(x, y, pulse)
+		elif kind == "repair":
+			_draw_repair_pickup(x, y, pulse)
+		else:
+			_draw_big_minimal_canister(x, y, bool(pk["is_ev"]), pulse)
+
+func _draw_big_minimal_canister(x: float, y: float, is_ev: bool, pulse: float) -> void:
+	var glow := Color(0.15, 0.9, 0.55, 0.24 * pulse) if is_ev else Color(0.98, 0.45, 0.12, 0.24 * pulse)
+	var body_col := Color("#0f766e") if is_ev else Color("#dc2626")
+	var rim_col := Color("#5eead4") if is_ev else Color("#fca5a5")
+	draw_circle(Vector2(x, y), 33.0 * pulse, glow)
+	draw_rect(Rect2(x - 17.0, y - 19.0, 40.0, 46.0), Color(0, 0, 0, 0.28))
+
+	if is_ev:
+		draw_rect(Rect2(x - 13.0, y - 27.0, 6.0, 5.0), Color("#e2e8f0"))
+		draw_rect(Rect2(x + 7.0, y - 27.0, 6.0, 5.0), Color("#38bdf8"))
+	else:
+		draw_line(Vector2(x - 11.0, y - 21.0), Vector2(x - 20.0, y - 30.0), Color("#facc15"), 5.5)
+
+	var poly := PackedVector2Array([
+		Vector2(x - 15.0, y - 23.0),
+		Vector2(x + 15.0, y - 23.0),
+		Vector2(x + 20.0, y - 17.0),
+		Vector2(x + 20.0, y + 18.0),
+		Vector2(x + 15.0, y + 23.0),
+		Vector2(x - 15.0, y + 23.0),
+		Vector2(x - 20.0, y + 18.0),
+		Vector2(x - 20.0, y - 17.0),
+	])
+	draw_colored_polygon(poly, body_col)
+	draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[4], poly[5], poly[6], poly[7], poly[0]]), Color("#0f172a"), 2.4)
+	draw_rect(Rect2(x - 9.0, y - 19.0, 18.0, 4.5), Color("#0f172a"))
+
+	if is_ev:
+		var bolt := PackedVector2Array([
+			Vector2(x + 3.0, y - 11.0),
+			Vector2(x - 9.0, y + 3.0),
+			Vector2(x + 1.0, y + 3.0),
+			Vector2(x - 3.0, y + 16.0),
+			Vector2(x + 10.0, y + 1.0),
+			Vector2(x + 0.0, y + 1.0),
+		])
+		draw_colored_polygon(bolt, Color("#fef08a"))
+	else:
+		draw_rect(Rect2(x - 13.0, y - 10.0, 26.0, 26.0), body_col.darkened(0.18))
+		draw_line(Vector2(x - 10.0, y - 7.0), Vector2(x + 10.0, y + 13.0), rim_col, 3.2)
+		draw_line(Vector2(x + 10.0, y - 7.0), Vector2(x - 10.0, y + 13.0), rim_col, 3.2)
+		draw_rect(Rect2(x - 4.0, y - 1.0, 8.0, 8.0), Color("#facc15"))
+
+func _draw_drone_pickup(x: float, y: float, pulse: float) -> void:
+	var hover_y := y + sin(wave_time * 7.0) * 3.0
+	draw_circle(Vector2(x + 8.0, y + 15.0), 16.0, Color(0, 0, 0, 0.24))
+	draw_circle(Vector2(x, hover_y), 30.0 * pulse, Color(0.22, 0.74, 0.97, 0.22))
+	var offsets: Array[Vector2] = [Vector2(-17, -16), Vector2(17, -16), Vector2(-17, 16), Vector2(17, 16)]
+	for off in offsets:
+		var rp: Vector2 = Vector2(x, hover_y) + off
+		draw_line(Vector2(x, hover_y), rp, Color("#0f172a"), 3.8)
+		draw_circle(rp, 9.5, Color(0.8, 0.95, 1.0, 0.42))
+		draw_arc(rp, 9.5, wave_time * 22.0, wave_time * 22.0 + 2.2, 8, Color("#e0f2fe"), 2.0)
+	draw_rect(Rect2(x - 8.5, hover_y - 11.0, 17.0, 22.0), Color("#0f172a"))
+	draw_rect(Rect2(x - 6.5, hover_y - 9.0, 13.0, 18.0), Color("#0284c7"))
+	draw_circle(Vector2(x, hover_y - 2.0), 4.5, Color("#67e8f9"))
+
+func _draw_repair_pickup(x: float, y: float, pulse: float) -> void:
+	draw_circle(Vector2(x, y), 30.0 * pulse, Color(0.29, 0.87, 0.5, 0.26))
+	draw_rect(Rect2(x - 18.0, y - 16.0, 36.0, 32.0), Color("#f8fafc"))
+	draw_rect(Rect2(x - 18.0, y - 16.0, 36.0, 32.0), Color("#16a34a"), false, 2.8)
+	_draw_heart_shape(x, y, 16.0, Color("#ef4444"))
+
+# Upgraded Night Headlamp Beams (soft 2-layer gradient wash — ONLY drawn at night!)
+func _draw_night_headlamp_beams(cx: float, cy: float, cw: float, ch: float, rot: float, is_ev: bool, high_beam: bool) -> void:
+	_set_world_transform(Vector2(cx, cy), rot)
+	var hw := cw * 0.5
+	var hh := ch * 0.5
+	var len_outer := 96.0 if high_beam else 68.0
+	var len_inner := 48.0 if high_beam else 34.0
+	var col_outer := Color(0.75, 0.94, 1.0, 0.085) if is_ev else Color(1.0, 0.95, 0.78, 0.085)
+	var col_inner := Color(0.85, 0.97, 1.0, 0.16) if is_ev else Color(1.0, 0.97, 0.84, 0.16)
+	var sides: Array[float] = [-1.0, 1.0]
+	for side in sides:
+		var bx: float = side * (hw - 7.0)
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(bx - 2.5, -hh),
+			Vector2(bx + 2.5, -hh),
+			Vector2(bx + 13.0 + side * 3.0, -hh - len_outer),
+			Vector2(bx - 13.0 + side * 3.0, -hh - len_outer),
+		]), col_outer)
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(bx - 2.0, -hh),
+			Vector2(bx + 2.0, -hh),
+			Vector2(bx + 6.5, -hh - len_inner),
+			Vector2(bx - 6.5, -hh - len_inner),
+		]), col_inner)
+	_set_world_transform()
+
+func _draw_traffic() -> void:
+	var dark := _is_dark()
+	for tc in traffic:
+		var tx := float(tc["x"])
+		var ty := float(tc["y"])
+		var tw := float(tc["w"])
+		var th := float(tc["h"])
+		var is_hot := bool(tc.get("hothead", false))
+		var enraged := bool(tc.get("enraged", false))
+		var is_car_ev := str(tc["team"]) == "EV"
+		var bcol: Color = tc["color"]
+		if bool(tc["wrecked"]):
+			bcol = bcol.darkened(0.45)
+		elif int(tc["hp"]) < int(tc["max_hp"]):
+			bcol = bcol.darkened(0.14)
+
+		# Night beams ONLY in dark mode! In daytime, Hothead shows bright glowing headlamp lenses (no road cone!)
+		if dark and not bool(tc["wrecked"]):
+			_draw_night_headlamp_beams(tx, ty, tw, th, float(tc["spin"]), is_car_ev, is_hot)
+
+		if bool(tc["fsd"]) and not bool(tc["wrecked"]):
+			var lidar_a := 0.22 + 0.1 * sin(wave_time * 10.0)
+			draw_arc(Vector2(tx, ty - th * 0.5), 24.0, PI * 1.2, PI * 1.8, 12, Color(0.22, 0.85, 0.98, lidar_a), 2.4)
+
+		var lights_lit := (dark or is_hot) and not bool(tc["wrecked"])
+		var bright_day_hl := is_hot and (not enraged or sin(wave_time * 28.0) > -0.3)
+		var braking_tc := float(tc.get("brake_flash", 0.0)) > 0.0 or enraged
+		_draw_car_shape(tx, ty, tw, th, bcol, tc["roof"], float(tc["spin"]), false, is_car_ev, str(tc.get("shape", "sedan")), false, lights_lit, braking_tc, bright_day_hl)
+
+		var max_hp := int(tc.get("max_hp", 1))
+		var hp := int(tc.get("hp", 1))
+		if max_hp > 1 and not bool(tc["wrecked"]):
+			var total_w := float(max_hp) * 10.0 - 2.0
+			for p in max_hp:
+				var px := tx - total_w * 0.5 + float(p) * 10.0
+				var pcol := (Color("#ef4444") if is_hot else (Color("#38bdf8") if bool(tc["fsd"]) else Color("#facc15"))) if p < hp else Color(0.15, 0.2, 0.28, 0.7)
+				draw_rect(Rect2(px, ty - th * 0.5 - 9.0, 8.0, 3.8), pcol)
+
+		if tc["can_shift"] and not tc["shifted"] and float(tc["telegraph"]) > 0.05 and sin(wave_time * 26.0) > 0.0:
+			var side_x := tx + float(tc["shift_dir"]) * (tw * 0.48)
+			draw_circle(Vector2(side_x, ty - th * 0.34), 3.6, Color("#facc15"))
+			draw_circle(Vector2(side_x, ty + th * 0.34), 3.6, Color("#facc15"))
+
+func _draw_boss() -> void:
+	if not bool(boss.get("active", false)):
+		return
+	var bx := float(boss["x"])
+	var by := float(boss["y"])
+	var bw := float(boss["w"])
+	var bh := float(boss["h"])
+	var b_ev := bool(boss["is_ev"])
+
+	if _is_dark():
+		_draw_night_headlamp_beams(bx, by, bw, bh, float(boss["spin"]), b_ev, true)
+	if float(boss["telegraph"]) > 0.0 or float(boss["lunge_timer"]) > 0.0:
+		var dir := float(boss["lunge_dir"])
+		draw_circle(Vector2(bx + dir * 10.0, by), 42.0, Color(0.95, 0.2, 0.2, 0.32))
+
+	var body := Color("#111827")
+	var acc := Color("#22d3ee") if b_ev else Color("#f59e0b")
+	_draw_car_shape(bx, by, bw, bh, body, acc, float(boss["spin"]), true, b_ev, "cyber" if b_ev else "muscle", false, true, float(boss["stun_timer"]) > 0.0, true)
+
+	var bhp := float(boss["hp"])
+	for h_i in 5:
+		var hx := bx - 26.0 + float(h_i) * 11.0
+		var fill := clampf(bhp - float(h_i), 0.0, 1.0)
+		draw_rect(Rect2(hx, by - bh * 0.5 - 12.0, 9.0, 4.5), Color(0.18, 0.22, 0.28, 0.8))
+		if fill > 0.0:
+			draw_rect(Rect2(hx, by - bh * 0.5 - 12.0, 9.0 * fill, 4.5), Color("#ef4444"))
+
+func _draw_player() -> void:
+	var car := _current_car()
+	var is_ev := _is_ev()
+	var hide_blink := (state == State.PLAYING) and invuln_timer > 0.25 and int(invuln_timer * 18.0) % 2 == 0
+	if hide_blink:
+		return
+
+	var rot := dying_spin if state == State.DYING and dying_is_wreck else player_tilt
+	if _is_dark() and not (state == State.DYING and not dying_is_wreck):
+		_draw_night_headlamp_beams(player_x, player_y, PLAYER_W, PLAYER_H, rot, is_ev, boosting)
+
+	if (state == State.PLAYING or state == State.BOSS_INTRO) and speed > 140.0 and not braking_visual:
+		if is_ev:
+			var alpha := 0.25 + 0.3 * (speed / float(car["max_speed"]))
+			var len_y := 86.0 if boosting else 56.0
+			draw_line(Vector2(player_x - 10.0, player_y + 28.0), Vector2(player_x - 12.0, player_y + len_y), Color(0.18, 0.9, 1.0, alpha), 4.0)
+			draw_line(Vector2(player_x + 10.0, player_y + 28.0), Vector2(player_x + 12.0, player_y + len_y), Color(0.18, 0.9, 1.0, alpha), 4.0)
+		else:
+			var fl := (24.0 if boosting else 11.0) + randf_range(0.0, 13.0)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(player_x - 11.0, player_y + 32.0),
+				Vector2(player_x - 5.0, player_y + 32.0),
+				Vector2(player_x - 8.0, player_y + 32.0 + fl),
+			]), Color("#ff8800"))
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(player_x + 5.0, player_y + 32.0),
+				Vector2(player_x + 11.0, player_y + 32.0),
+				Vector2(player_x + 8.0, player_y + 32.0 + fl),
+			]), Color("#ff8800"))
+
+	var p_body: Color = car["body_color"]
+	if state == State.DYING and dying_is_wreck:
+		p_body = p_body.darkened(0.45)
+	var p_shape := str(car.get("shape", "cyber" if is_ev else "muscle"))
+	_draw_car_shape(player_x, player_y, PLAYER_W, PLAYER_H, p_body, car["accent_color"], rot, true, is_ev, p_shape, false, _is_dark() or boosting, braking_visual, boosting)
+
+	if state == State.DYING and not dying_is_wreck and sin(wave_time * 16.0) > 0.0:
+		draw_circle(Vector2(player_x - 15.0, player_y - 26.0), 3.5, Color("#f59e0b"))
+		draw_circle(Vector2(player_x + 15.0, player_y - 26.0), 3.5, Color("#f59e0b"))
+
+	if flat_tire_timer > 0.0 and state == State.PLAYING:
+		var jx := player_x + 16.0 + fx_rng.randf_range(-2.5, 2.5)
+		var jy := player_y + 20.0 + fx_rng.randf_range(-2.5, 2.5)
+		draw_line(Vector2(jx - 4.0, jy - 3.0), Vector2(jx + 4.0, jy + 3.0), Color("#f59e0b"), 2.0)
+		draw_circle(Vector2(jx + 2.0, jy + 2.0), 3.5, Color(0.12, 0.14, 0.18, 0.7))
+
+func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, accent: Color, rot: float, is_player: bool, is_ev: bool, shape := "sedan", in_screen_space := false, lights_on := false, brake_on := false, high_headlamp := false) -> void:
+	if in_screen_space:
+		draw_set_transform(Vector2(cx + _ox(), cy), rot, Vector2.ONE)
+	else:
+		_set_world_transform(Vector2(cx, cy), rot)
+	var hw := cw * 0.5
+	var hh := ch * 0.5
+	if shape == "cyber":
+		draw_colored_polygon(_cyber_outline(hw, hh, Vector2(4.0, 6.0)), Color(0, 0, 0, 0.28))
+	else:
+		draw_rect(Rect2(-hw + 4.0, -hh + 6.0, cw, ch), Color(0, 0, 0, 0.28))
+	var wheel_col := Color("#0f172a")
+	draw_rect(Rect2(-hw - 2.5, -hh + 8.0, 5.0, 12.0), wheel_col)
+	draw_rect(Rect2(hw - 2.5, -hh + 8.0, 5.0, 12.0), wheel_col)
+	draw_rect(Rect2(-hw - 2.5, hh - 20.0, 5.0, 12.0), wheel_col)
+	var rr_off := fx_rng.randf_range(-2.2, 2.2) if (is_player and flat_tire_timer > 0.0 and not in_screen_space) else 0.0
+	draw_rect(Rect2(hw - 2.5 + rr_off, hh - 20.0, 5.0, 12.0), wheel_col)
+
+	if shape == "cyber":
+		_draw_cyber_body(hw, hh, body, accent, lights_on or is_player, lights_on or high_headlamp, high_headlamp, brake_on)
+	else:
+		draw_rect(Rect2(-hw, -hh, cw, ch), body)
+		draw_rect(Rect2(-hw, -hh, cw, ch), Color("#0f172a"), false, 2.0)
+		if shape == "van":
+			draw_rect(Rect2(-hw + 3.0, -hh + 14.0, cw - 6.0, ch - 19.0), accent)
+			draw_rect(Rect2(-hw + 4.0, -hh + 8.0, cw - 8.0, 8.0), Color("#1e293b"))
+		elif shape == "sport":
+			draw_rect(Rect2(-hw + 3.0, -hh + 3.0, cw - 6.0, 6.0), body.lightened(0.16))
+			draw_rect(Rect2(-hw + 2.0, hh - 6.0, cw - 4.0, 4.0), accent)
+			draw_rect(Rect2(-hw + 5.0, -hh + 14.0, cw - 10.0, ch - 28.0), Color("#1e293b"))
+		elif shape == "hatch":
+			draw_rect(Rect2(-hw + 5.0, -hh + 14.0, cw - 10.0, ch - 20.0), Color("#0f172a") if is_ev else accent)
+		elif is_player and not is_ev:
+			draw_rect(Rect2(-6.0, -hh + 2.0, 4.5, ch - 4.0), accent)
+			draw_rect(Rect2(1.5, -hh + 2.0, 4.5, ch - 4.0), accent)
+		elif is_ev:
+			draw_rect(Rect2(-hw + 5.5, -hh + 14.0, cw - 11.0, ch - 28.0), Color("#0f172a"))
+		else:
+			draw_rect(Rect2(-hw + 5.0, -hh + 15.0, cw - 10.0, ch - 32.0), accent)
+		if shape != "van":
+			draw_rect(Rect2(-hw + 5.0, -hh + 12.0, cw - 10.0, 9.5), Color("#1e293b"))
+			draw_rect(Rect2(-hw + 5.5, hh - 17.0, cw - 11.0, 7.0), Color("#1e293b"))
+
+		# Improved Headlamps: daytime lights-on shows crisp bright glowing lenses + tight lens bloom!
+		if lights_on or high_headlamp:
+			var glow_c := Color(0.82, 0.96, 1.0, 0.46 if high_headlamp else 0.3) if is_ev else Color(1.0, 0.96, 0.72, 0.48 if high_headlamp else 0.3)
+			var core_c := Color("#ffffff") if high_headlamp else (Color("#e0f2fe") if is_ev else Color("#fef08a"))
+			var gr := 6.2 if high_headlamp else 4.6
+			draw_circle(Vector2(-hw + 7.5, -hh + 2.0), gr, glow_c)
+			draw_circle(Vector2(hw - 7.5, -hh + 2.0), gr, glow_c)
+			draw_rect(Rect2(-hw + 3.5, -hh + 0.6, 8.0, 3.6), core_c)
+			draw_rect(Rect2(hw - 11.5, -hh + 0.6, 8.0, 3.6), core_c)
+		else:
+			draw_rect(Rect2(-hw + 4.0, -hh + 1.0, 7.0, 2.8), Color("#334155"))
+			draw_rect(Rect2(hw - 11.0, -hh + 1.0, 7.0, 2.8), Color("#334155"))
+
+		# Unmistakable Rear Brake Taillights (corner LED blooms + high-mount 3rd brake strip!)
+		if brake_on:
+			draw_circle(Vector2(-hw + 7.5, hh - 2.5), 6.5, Color(1.0, 0.12, 0.12, 0.46))
+			draw_circle(Vector2(hw - 7.5, hh - 2.5), 6.5, Color(1.0, 0.12, 0.12, 0.46))
+			draw_rect(Rect2(-hw + 3.2, hh - 4.6, 8.5, 4.0), Color("#ff2424"))
+			draw_rect(Rect2(hw - 11.7, hh - 4.6, 8.5, 4.0), Color("#ff2424"))
+			draw_rect(Rect2(-hw + 4.8, hh - 4.0, 5.2, 2.2), Color("#fecaca"))
+			draw_rect(Rect2(hw - 10.0, hh - 4.0, 5.2, 2.2), Color("#fecaca"))
+			# Center high-mount 3rd brake light strip!
+			draw_rect(Rect2(-5.5, hh - 11.0, 11.0, 2.4), Color("#ff2424"))
+		else:
+			var tl_col := Color("#dc2626") if lights_on else Color("#5c1616")
+			draw_rect(Rect2(-hw + 4.0, hh - 4.0, 7.2, 3.0), tl_col)
+			draw_rect(Rect2(hw - 11.2, hh - 4.0, 7.2, 3.0), tl_col)
+
+	if in_screen_space:
+		_set_ui_transform()
+	else:
+		_set_world_transform()
+
+func _cyber_outline(hw: float, hh: float, off := Vector2.ZERO) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for p: Vector2 in [Vector2(-hw + 5.0, -hh), Vector2(hw - 5.0, -hh), Vector2(hw - 0.5, -hh + 7.0), Vector2(hw, hh - 5.0), Vector2(hw - 2.5, hh), Vector2(-hw + 2.5, hh), Vector2(-hw, hh - 5.0), Vector2(-hw + 0.5, -hh + 7.0)]:
+		pts.append(p + off)
+	return pts
+
+# Folded steel seen from above: a short nose, one big sheet of glass that narrows to the roof peak,
+# and a bed that widens to the tail. The left faces catch the sun and the right faces are in shade.
+func _draw_cyber_body(hw: float, hh: float, body: Color, accent: Color, bar_lit: bool, glow: bool, high: bool, brake_on: bool) -> void:
+	var ink := Color("#0b1220")
+	var glass_y := -hh + hh * 0.36 # foot of the windscreen
+	var peak_y := -hh * 0.08
+	var bed_y := hh * 0.16
+	var tail_y := hh - 6.5
+	var foot := hw - 3.6
+	var peak := hw - 8.6
+	var tail := hw - 4.4
+
+	# Angular black wheel arches
+	for side: float in [-1.0, 1.0]:
+		for ay: float in [-hh + 14.0, hh - 14.0]:
+			draw_colored_polygon(PackedVector2Array([Vector2(side * (hw - 3.0), ay - 9.5), Vector2(side * (hw + 1.8), ay - 6.0), Vector2(side * (hw + 1.8), ay + 6.0), Vector2(side * (hw - 3.0), ay + 9.5)]), ink)
+
+	draw_colored_polygon(_cyber_outline(hw, hh), body)
+	# Nose, folded down the middle
+	draw_colored_polygon(PackedVector2Array([Vector2(-hw + 5.0, -hh), Vector2(0, -hh), Vector2(0, glass_y), Vector2(-foot, glass_y), Vector2(-hw + 0.5, -hh + 7.0)]), body.lightened(0.3))
+	draw_colored_polygon(PackedVector2Array([Vector2(0, -hh), Vector2(hw - 5.0, -hh), Vector2(hw - 0.5, -hh + 7.0), Vector2(foot, glass_y), Vector2(0, glass_y)]), body.lightened(0.08))
+	# Long shoulders either side of the glass and bed
+	draw_colored_polygon(PackedVector2Array([Vector2(-hw + 0.5, -hh + 7.0), Vector2(-foot, glass_y), Vector2(-peak, peak_y), Vector2(-tail, tail_y), Vector2(-hw + 1.0, hh - 3.0), Vector2(-hw, hh - 5.0)]), body.lightened(0.18))
+	draw_colored_polygon(PackedVector2Array([Vector2(hw - 0.5, -hh + 7.0), Vector2(hw, hh - 5.0), Vector2(hw - 1.0, hh - 3.0), Vector2(tail, tail_y), Vector2(peak, peak_y), Vector2(foot, glass_y)]), body.darkened(0.24))
+
+	# Windscreen and roof: one dark sheet with a slanted reflection
+	draw_colored_polygon(PackedVector2Array([Vector2(-foot, glass_y), Vector2(foot, glass_y), Vector2(peak, peak_y), Vector2(peak, bed_y), Vector2(-peak, bed_y), Vector2(-peak, peak_y)]), ink)
+	draw_colored_polygon(PackedVector2Array([Vector2(-foot + 3.0, glass_y + 1.6), Vector2(-foot + 9.5, glass_y + 1.6), Vector2(-peak + 5.0, peak_y - 1.0), Vector2(-peak + 1.2, peak_y - 1.0)]), Color(0.45, 0.62, 0.78, 0.5))
+	draw_line(Vector2(-peak, peak_y), Vector2(peak, peak_y), Color(0.5, 0.62, 0.74, 0.55), 1.0)
+
+	# Covered bed
+	var bed := body.darkened(0.42)
+	draw_colored_polygon(PackedVector2Array([Vector2(-peak, bed_y), Vector2(peak, bed_y), Vector2(tail, tail_y), Vector2(-tail, tail_y)]), bed)
+	for i in range(1, 5):
+		var t := float(i) / 5.0
+		var half := lerpf(peak, tail, t) - 1.0
+		var y := lerpf(bed_y, tail_y, t)
+		draw_line(Vector2(-half, y), Vector2(half, y), bed.darkened(0.28), 1.0)
+	draw_line(Vector2(-peak + 0.5, bed_y), Vector2(peak - 0.5, bed_y), accent, 1.6)
+
+	var edge := _cyber_outline(hw, hh)
+	edge.append(edge[0])
+	draw_polyline(edge, ink, 1.5)
+
+	# One thin light across the nose, one across the tail
+	var front := Color("#ffffff") if high else (Color("#a5f3fc") if bar_lit else Color("#475569"))
+	if glow:
+		draw_rect(Rect2(-hw + 3.5, -hh - 2.0, hw * 2.0 - 7.0, 6.0), Color(front, 0.34))
+	draw_rect(Rect2(-hw + 5.0, -hh + 0.6, hw * 2.0 - 10.0, 2.0), front)
+	draw_rect(Rect2(-hw + 2.5, hh - 5.0, hw * 2.0 - 5.0, 4.2), ink)
+	if brake_on:
+		draw_rect(Rect2(-hw + 0.5, hh - 6.5, hw * 2.0 - 1.0, 8.5), Color(1.0, 0.12, 0.12, 0.46))
+		draw_rect(Rect2(-hw + 3.0, hh - 4.4, hw * 2.0 - 6.0, 3.4), Color("#ff2424"))
+		draw_rect(Rect2(-hw + 7.0, hh - 3.6, hw * 2.0 - 14.0, 1.8), Color("#fecaca"))
+	else:
+		draw_rect(Rect2(-hw + 3.5, hh - 3.9, hw * 2.0 - 7.0, 1.9), Color("#ef4444") if bar_lit else Color("#8f1d1d"))
+
+func _draw_smoke() -> void:
+	for sm in smoke_puffs:
+		var a := clampf(float(sm["life"]) / float(sm["max_life"]), 0.0, 1.0) * 0.52
+		draw_circle(Vector2(float(sm["x"]), float(sm["y"])), float(sm["r"]), Color(0.14, 0.16, 0.2, a))
+
+func _draw_sparks() -> void:
+	for sp in sparks:
+		var a := clampf(float(sp["life"]) / float(sp["max_life"]), 0.0, 1.0)
+		var pos := Vector2(float(sp["x"]), float(sp["y"]))
+		var sz := float(sp.get("size", 3.2))
+		var col := Color(sp["col"], a)
+		if bool(sp.get("streak", false)):
+			var dir := Vector2(float(sp["vx"]), float(sp["vy"])).normalized()
+			draw_line(pos, pos - dir * (sz * 2.8), col, maxf(1.4, sz * 0.55))
+		else:
+			draw_rect(Rect2(pos.x - sz * 0.5, pos.y - sz * 0.5, sz, sz), col)
+
+func _draw_popups() -> void:
+	var font := ThemeDB.fallback_font
+	for pp in popups:
+		var a := clampf(float(pp["life"]) / float(pp["max_life"]), 0.0, 1.0)
+		var x := float(pp["x"])
+		var y := float(pp["y"])
+		var txt := str(pp["text"])
+		if bool(pp["bubble"]):
+			var bw := maxf(88.0, float(txt.length()) * 8.2 + 16.0)
+			var rect := Rect2(x - bw * 0.5, y - 14.0, bw, 24.0)
+			draw_rect(rect, Color(1, 1, 1, 0.94 * a))
+			draw_rect(rect, Color(0.06, 0.09, 0.16, a), false, 2.0)
+			draw_string(font, Vector2(x - bw * 0.5, y + 4.0), txt, HORIZONTAL_ALIGNMENT_CENTER, bw, 12, Color(0.06, 0.09, 0.16, a))
+		else:
+			draw_string(font, Vector2(x - 60.0, y), txt, HORIZONTAL_ALIGNMENT_CENTER, 120.0, 16, Color(pp["col"], a))
+
+func _draw_speed_lines() -> void:
+	if not boosting and speed < 305.0:
+		return
+	var vp := _vp()
+	var col := Color(0.2, 0.9, 1.0, 0.26) if _is_ev() else Color(1.0, 0.55, 0.15, 0.26)
+	if not boosting:
+		col = Color(1.0, 1.0, 1.0, 0.14)
+	for i in 8:
+		var lx := 38.0 if i % 2 == 0 else W - 16.0
+		var ly := fmod(float(i) * 150.0 + coast_phase * 1.6, vp.y + 80.0) - 40.0
+		draw_line(Vector2(lx, ly), Vector2(lx, ly + 42.0), col, 2.2)
+
+func _draw_damage_vignette() -> void:
+	if damage_flash <= 0.0:
+		return
+	var vp := _vp()
+	var a := clampf(damage_flash / 0.36, 0.0, 1.0) * 0.45
+	draw_rect(_full_rect(), Color(0.9, 0.12, 0.12, a), false, 16.0)
+
+func _draw_telegraphs() -> void:
+	var vp := _vp()
+	var font := ThemeDB.fallback_font
+	for hz in hazards:
+		if str(hz.get("kind", "oil")) != "pothole":
+			continue
+		var sp := _world_to_screen(Vector2(float(hz["x"]), float(hz["y"])))
+		if sp.y < _hud_h() - 4.0 and sp.y > -200.0:
+			draw_rect(Rect2(sp.x - 10.0, _hud_h() + 6.0, 20.0, 18.0), Color(0.95, 0.62, 0.05, 0.9))
+			draw_string(font, Vector2(sp.x - 10.0, _hud_h() + 20.0), "!", HORIZONTAL_ALIGNMENT_CENTER, 20.0, 13, Color("#0f172a"))
+
+	if sin(wave_time * 22.0) > -0.2:
+		for tc in traffic:
+			if not bool(tc["wrecked"]) and float(tc["y"]) > player_y + 42.0 and float(tc["spd"]) > speed + 12.0:
+				var sp := _world_to_screen(Vector2(float(tc["x"]), player_y))
+				var by := vp.y - 22.0
+				draw_colored_polygon(PackedVector2Array([
+					Vector2(sp.x, by - 12.0),
+					Vector2(sp.x - 10.0, by + 4.0),
+					Vector2(sp.x + 10.0, by + 4.0),
+				]), Color("#ef4444"))
+
+# Prominent Center-Screen Boss Announcement Modal (while gameplay is paused!)
+func _draw_boss_intro_modal() -> void:
+	var vp := _vp()
+	var cy := vp.y * 0.48
+	var font := ThemeDB.fallback_font
+	draw_rect(_full_rect(), Color(0.02, 0.03, 0.07, 0.58))
+
+	var card := Rect2(38.0, cy - 112.0, W - 76.0, 224.0)
+	var pulse := 0.72 + 0.28 * absf(sin(wave_time * 12.0))
+	draw_rect(Rect2(card.position.x + 6.0, card.position.y + 8.0, card.size.x, card.size.y), Color(0, 0, 0, 0.48))
+	draw_rect(card, Color(0.07, 0.06, 0.11, 0.96))
+	draw_rect(card, Color(0.96, 0.24, 0.24, pulse), false, 3.0)
+
+	# Hazard warning top & bottom bars
+	var stripe_w := 26.0
+	var count := ceili(card.size.x / stripe_w)
+	for i in count:
+		var sx := card.position.x + float(i) * stripe_w
+		var scol := Color("#ef4444") if i % 2 == 0 else Color("#facc15")
+		draw_rect(Rect2(sx, card.position.y, minf(stripe_w, card.end.x - sx), 8.0), scol)
+		draw_rect(Rect2(sx, card.end.y - 8.0, minf(stripe_w, card.end.x - sx), 8.0), scol)
+
+	# Live Boss vehicle emblem on left + bold BOSS callout on right
+	var boss_is_ev := not _is_ev()
+	var acc := Color("#22d3ee") if boss_is_ev else Color("#f59e0b")
+	_draw_car_shape(130.0, cy + 2.0, 44.0, 82.0, Color("#111827"), acc, -0.14, true, boss_is_ev, "cyber" if boss_is_ev else "muscle", true, true, false, true)
+
+	draw_string(font, Vector2(198.0, cy - 18.0), "WARNING", HORIZONTAL_ALIGNMENT_CENTER, 286.0, 20, Color(0.98, 0.8, 0.15, pulse))
+	draw_string(font, Vector2(198.0, cy + 30.0), "BOSS", HORIZONTAL_ALIGNMENT_CENTER, 286.0, 48, Color("#f8fafc"))
+	# 5 Boss Hearts preview
+	for h_i in 5:
+		_draw_heart_shape(284.0 + float(h_i) * 24.0, cy + 66.0, 14.0, Color("#ef4444"), 1.0)
+
+func _draw_takedown_banner() -> void:
+	if takedown_banner_timer <= 0.0:
+		return
+	var font := ThemeDB.fallback_font
+	var a := clampf(takedown_banner_timer / 0.35, 0.0, 1.0)
+	var pill := Rect2(W * 0.5 - 92.0, _hud_h() + 14.0, 184.0, 42.0)
+	draw_rect(pill, Color(0.05, 0.08, 0.14, 0.88 * a))
+	draw_rect(pill, Color(0.98, 0.8, 0.08, a), false, 2.0)
+	draw_string(font, Vector2(pill.position.x, pill.position.y + 20.0), takedown_banner_text, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x, 16, Color(0.98, 0.82, 0.12, a))
+	draw_string(font, Vector2(pill.position.x, pill.position.y + 36.0), takedown_banner_sub, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x, 12, Color(1.0, 1.0, 1.0, 0.9 * a))
+
+func _draw_progress_bar(pal: Dictionary) -> void:
+	var vp := _vp()
+	var bx := 16.0
+	var top := _hud_h() + 34.0
+	var bot := vp.y - 100.0
+	var bar_h := bot - top
+	draw_rect(Rect2(bx - 4.0, top, 8.0, bar_h), Color(0.06, 0.09, 0.14, 0.72))
+	draw_rect(Rect2(bx - 4.0, top, 8.0, bar_h), pal["hud_border"], false, 1.5)
+	var boss_y := lerpf(bot, top + 12.0, 0.80)
+	if not duel.versus:
+		draw_line(Vector2(bx - 6.0, boss_y), Vector2(bx + 6.0, boss_y), Color("#ef4444"), 2.0)
+
+	draw_rect(Rect2(bx - 4.0, top, 4.0, 5.0), Color.WHITE)
+	draw_rect(Rect2(bx, top + 5.0, 4.0, 5.0), Color.WHITE)
+	var prog := clampf(distance / GameData.STAGE_COAST_DISTANCE, 0.0, 1.0)
+	var py := lerpf(bot, top + 14.0, prog)
+	draw_rect(Rect2(bx - 3.8, py - 6.0, 7.6, 12.0), _current_car()["accent_color"] if _is_ev() else _current_car()["body_color"])
+	duel.draw_progress(bx, top, bot)
+
+func _clip_poly_below_y(poly: PackedVector2Array, clip_y: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := poly.size()
+	for i in n:
+		var a := poly[i]
+		var b := poly[(i + 1) % n]
+		var a_in := a.y >= clip_y
+		var b_in := b.y >= clip_y
+		if a_in and b_in:
+			out.append(b)
+		elif a_in and not b_in:
+			var t := (clip_y - a.y) / (b.y - a.y)
+			out.append(a.lerp(b, t))
+		elif not a_in and b_in:
+			var t := (clip_y - a.y) / (b.y - a.y)
+			out.append(a.lerp(b, t))
+			out.append(b)
+	return out
+
+func _make_heart_poly(cx: float, cy: float, sz: float) -> PackedVector2Array:
+	return PackedVector2Array([
+		Vector2(cx, cy + sz * 0.65),
+		Vector2(cx - sz * 0.62, cy - sz * 0.05),
+		Vector2(cx - sz * 0.56, cy - sz * 0.42),
+		Vector2(cx - sz * 0.28, cy - sz * 0.56),
+		Vector2(cx, cy - sz * 0.26),
+		Vector2(cx + sz * 0.28, cy - sz * 0.56),
+		Vector2(cx + sz * 0.56, cy - sz * 0.42),
+		Vector2(cx + sz * 0.62, cy - sz * 0.05),
+	])
+
+func _draw_heart_shape(cx: float, cy: float, sz: float, col: Color, fill := 1.0) -> void:
+	var hp := _make_heart_poly(cx, cy, sz)
+	draw_colored_polygon(hp, Color(0.18, 0.22, 0.3, 0.85))
+	if fill > 0.01:
+		var top_y := cy - sz * 0.56
+		var bot_y := cy + sz * 0.65
+		var clip_y := lerpf(bot_y, top_y, clampf(fill, 0.0, 1.0))
+		var clipped := _clip_poly_below_y(hp, clip_y)
+		if clipped.size() >= 3:
+			draw_colored_polygon(clipped, col)
+
+func _draw_top_bar_hud() -> void:
+	var vp := _vp()
+	var font := ThemeDB.fallback_font
+	var ox := _ox()
+	draw_rect(Rect2(-ox, 0.0, vp.x, _hud_h()), Color(0.04, 0.07, 0.12, 0.94))
+	draw_line(Vector2(-ox, _hud_h()), Vector2(vp.x - ox, _hud_h()), Color(0.28, 0.38, 0.52, 0.7), 2.0)
+	draw_set_transform(Vector2(ox, safe_top), 0.0, Vector2.ONE) # below the camera cut-out
+
+	# 1. Left: 5 Fractional Hearts
+	for h_i in 5:
+		var fill := clampf(hearts - float(h_i), 0.0, 1.0)
+		_draw_heart_shape(23.0 + float(h_i) * 22.5, 41.0, 14.5, Color("#ef4444"), fill)
+
+	# 2. Center-Left: 4-Bar Fuel / Battery Cell (Amber at 2 bars, pulsing Red-Amber at 1 bar!)
+	var batt_x := 142.0
+	var batt_y := 27.0
+	var batt_w := 92.0
+	var batt_h := 26.0
+	draw_rect(Rect2(batt_x, batt_y, batt_w, batt_h), Color("#0f172a"))
+	var border_c := Color("#4ade80") if regen_active else Color("#64748b")
+	draw_rect(Rect2(batt_x, batt_y, batt_w, batt_h), border_c, false, 2.0)
+	draw_rect(Rect2(batt_x + batt_w, batt_y + 7.0, 4.5, 12.0), border_c)
+
+	var active_bars := int(ceil((energy / 100.0) * 4.0))
+	if energy <= 0.5:
+		active_bars = 0
+	var bar_col := Color("#22c55e")
+	if active_bars <= 1:
+		bar_col = Color("#ef4444") if sin(wave_time * 14.0) > 0.0 else Color("#f59e0b")
+	elif active_bars == 2:
+		bar_col = Color("#f59e0b")
+
+	for b_i in 4:
+		var cell_r := Rect2(batt_x + 5.0 + float(b_i) * 21.0, batt_y + 4.0, 17.5, batt_h - 8.0)
+		if b_i < active_bars:
+			var c := Color("#4ade80") if (regen_active and b_i == active_bars - 1) else bar_col
+			draw_rect(cell_r, c)
+		else:
+			draw_rect(cell_r, Color(0.14, 0.18, 0.25, 0.72))
+
+	# 3. Center-Right: 4-Bar Nitro Gauge (matching visual weight!)
+	var nx := 252.0
+	var b_ready := boost >= 25.0
+	var nitro_col := (Color("#22d3ee") if _is_ev() else Color("#fb923c")) if (b_ready or boosting) else Color("#475569")
+	var bolt := PackedVector2Array([
+		Vector2(nx + 7.0, 27.0),
+		Vector2(nx, 41.0),
+		Vector2(nx + 5.5, 41.0),
+		Vector2(nx + 3.0, 53.0),
+		Vector2(nx + 11.5, 38.0),
+		Vector2(nx + 6.0, 38.0),
+	])
+	draw_colored_polygon(bolt, nitro_col)
+	for c_i in 4:
+		var thresh := float(c_i + 1) * 25.0
+		var filled := boost >= thresh - 1.0 or (c_i == 0 and b_ready)
+		var cx := nx + 16.0 + float(c_i) * 20.5
+		var chev := PackedVector2Array([
+			Vector2(cx + 3.5, 29.0),
+			Vector2(cx + 18.5, 29.0),
+			Vector2(cx + 15.0, 51.0),
+			Vector2(cx, 51.0),
+		])
+		draw_colored_polygon(chev, nitro_col if filled else Color(0.14, 0.18, 0.25, 0.75))
+
+	if long_view_timer > 0.0:
+		var lv_w := W * clampf(long_view_timer / LONG_VIEW_DURATION, 0.0, 1.0)
+		draw_rect(Rect2(0.0, HUD_H - 3.0, lv_w, 3.0), Color("#38bdf8"))
+
+	# 4. Right: Score + Pause
+	draw_string(font, Vector2(360.0, 49.0), "%06d" % score, HORIZONTAL_ALIGNMENT_RIGHT, 124.0, 20, Color("#facc15"))
+	if state == State.PLAYING or state == State.BOSS_INTRO:
+		var pr := Rect2(492.0, 16.0, 40.0, 48.0)
+		tap_buttons["pause"] = Rect2(pr.position + Vector2(-8.0, safe_top - 16.0), pr.size + Vector2(24.0, 28.0))
+		draw_rect(Rect2(504.0, 31.0, 4.5, 19.0), Color.WHITE)
+		draw_rect(Rect2(514.0, 31.0, 4.5, 19.0), Color.WHITE)
+	_set_ui_transform()
+
+func _draw_button(id: String, rect: Rect2, label: String, bg: Color, fg := Color.WHITE, border := Color.WHITE, font_size := 20) -> void:
+	var font := ThemeDB.fallback_font
+	tap_buttons[id] = rect
+	draw_rect(Rect2(rect.position.x + 3.0, rect.position.y + 4.0, rect.size.x, rect.size.y), Color(0, 0, 0, 0.32))
+	draw_rect(rect, bg)
+	draw_rect(rect, border, false, 2.0)
+	draw_string(font, Vector2(rect.position.x, rect.position.y + rect.size.y * 0.63), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, fg)
+
+func _draw_stat_bars(x: float, y: float, vals: Array, col: Color) -> void:
+	for i in vals.size():
+		var by := y + float(i) * 9.0
+		draw_rect(Rect2(x, by, 72.0, 4.5), Color(0.16, 0.22, 0.3, 0.9))
+		draw_rect(Rect2(x, by, 72.0 * float(vals[i]), 4.5), col)
+
+func _draw_title_overlay(pal: Dictionary) -> void:
+	var vp := _vp()
+	var font := ThemeDB.fallback_font
+	draw_rect(_full_rect(), Color(0.02, 0.05, 0.1, 0.56))
+
+	var cy := vp.y * 0.5
+	var panel := Rect2(34.0, cy - 280.0, W - 68.0, 544.0)
+	draw_rect(Rect2(panel.position.x + 6.0, panel.position.y + 8.0, panel.size.x, panel.size.y), Color(0, 0, 0, 0.42))
+	draw_rect(panel, Color(0.05, 0.08, 0.14, 0.93))
+	draw_rect(panel, Color(0.35, 0.52, 0.72, 0.55), false, 2.0)
+	draw_rect(Rect2(panel.position.x, panel.position.y, panel.size.x * 0.5, 5.0), Color("#22d3ee"))
+	draw_rect(Rect2(panel.position.x + panel.size.x * 0.5, panel.position.y, panel.size.x * 0.5, 5.0), Color("#f97316"))
+
+	var ty := panel.position.y + 66.0
+	draw_string(font, Vector2(panel.position.x + 2.0, ty + 3.0), "ROAD RAGER", HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 46, Color("#0f172a"))
+	draw_string(font, Vector2(panel.position.x, ty), "ROAD RAGER", HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 46, Color("#f8fafc"))
+
+	var ev_sel := car_id == "volt_hatch"
+	var card_y := panel.position.y + 100.0
+	var ev_rect := Rect2(58.0, card_y, 198.0, 192.0)
+	tap_buttons["pick_ev"] = ev_rect
+	draw_rect(ev_rect, Color(0.06, 0.3, 0.42, 0.95) if ev_sel else Color(0.09, 0.13, 0.2, 0.9))
+	draw_rect(ev_rect, Color("#22d3ee") if ev_sel else Color("#334155"), false, 3.0 if ev_sel else 1.5)
+	_draw_car_shape(157.0, card_y + 70.0, 40.0, 72.0, GameData.CARS["volt_hatch"]["body_color"], GameData.CARS["volt_hatch"]["accent_color"], -0.1, true, true, "cyber", true, true)
+	draw_string(font, Vector2(58.0, card_y + 142.0), "EV", HORIZONTAL_ALIGNMENT_CENTER, 198.0, 22, Color("#67e8f9") if ev_sel else Color("#64748b"))
+	_draw_stat_bars(121.0, card_y + 156.0, [0.84, 0.98, 0.92], Color("#22d3ee") if ev_sel else Color("#475569"))
+
+	var gas_rect := Rect2(284.0, card_y, 198.0, 192.0)
+	tap_buttons["pick_gas"] = gas_rect
+	draw_rect(gas_rect, Color(0.46, 0.11, 0.13, 0.95) if not ev_sel else Color(0.09, 0.13, 0.2, 0.9))
+	draw_rect(gas_rect, Color("#fb923c") if not ev_sel else Color("#334155"), false, 3.0 if not ev_sel else 1.5)
+	_draw_car_shape(383.0, card_y + 70.0, 38.0, 70.0, GameData.CARS["pony_gt"]["body_color"], GameData.CARS["pony_gt"]["accent_color"], 0.1, true, false, "muscle", true)
+	draw_string(font, Vector2(284.0, card_y + 142.0), "GAS", HORIZONTAL_ALIGNMENT_CENTER, 198.0, 22, Color("#fdba74") if not ev_sel else Color("#64748b"))
+	_draw_stat_bars(347.0, card_y + 156.0, [0.98, 0.72, 0.86], Color("#fb923c") if not ev_sel else Color("#475569"))
+
+	var row_y := card_y + 212.0
+	var theme_lbl := "NIGHT" if _is_dark() else str(pal["label"])
+	_draw_button("style_toggle", Rect2(58.0, row_y, 202.0, 48.0), theme_lbl, Color("#1e293b"), Color.WHITE, Color("#475569"), 16)
+	_draw_button("sound_toggle", Rect2(280.0, row_y, 202.0, 48.0), "AUDIO ON" if sfx.enabled else "MUTED", Color("#1e293b"), Color("#4ade80") if sfx.enabled else Color("#94a3b8"), Color("#475569"), 16)
+
+	_draw_button("vs_open", Rect2(346.0, row_y + 66.0, 136.0, 76.0), "2P", Color("#1d4ed8"), Color.WHITE, Color("#93c5fd"), 28)
+	_draw_button("start", Rect2(58.0, row_y + 66.0, 274.0, 76.0), "RACE", Color("#16a34a"), Color.WHITE, Color("#86efac"), 28)
+
+	for i in 3:
+		_draw_star(W * 0.5 + float(i - 1) * 30.0, panel.end.y - 56.0, 11.0, i < int(save.data["best_stars"]))
+	draw_string(font, Vector2(panel.position.x, panel.end.y - 22.0), "%06d     KO %d" % [int(save.data["best_score"]), int(save.data.get("total_takedowns", 0))], HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 15, Color("#94a3b8"))
+
+func _draw_pause_overlay(pal: Dictionary) -> void:
+	var vp := _vp()
+	var cy := vp.y * 0.5
+	var font := ThemeDB.fallback_font
+	draw_rect(_full_rect(), Color(0.02, 0.04, 0.08, 0.78))
+	draw_string(font, Vector2(0.0, cy - 145.0), "PAUSED", HORIZONTAL_ALIGNMENT_CENTER, W, 36, Color.WHITE)
+	_draw_button("resume", Rect2(120.0, cy - 95.0, 300.0, 62.0), "RESUME", Color("#16a34a"), Color.WHITE, Color("#86efac"), 22)
+	var theme_lbl := "NIGHT" if _is_dark() else str(pal["label"])
+	_draw_button("style_toggle", Rect2(120.0, cy - 14.0, 300.0, 52.0), theme_lbl, Color("#1e293b"), Color.WHITE, Color("#64748b"), 17)
+	_draw_button("sound_toggle", Rect2(120.0, cy + 54.0, 300.0, 52.0), "AUDIO ON" if sfx.enabled else "MUTED", Color("#1e293b"), Color.WHITE, Color("#64748b"), 17)
+	_draw_button("menu", Rect2(120.0, cy + 128.0, 300.0, 52.0), "HOME", Color("#334155"), Color.WHITE, Color("#64748b"), 17)
+
+func _draw_result_overlay() -> void:
+	var vp := _vp()
+	var cy := vp.y * 0.5
+	var font := ThemeDB.fallback_font
+	var won := state == State.WIN
+	draw_rect(_full_rect(), Color(0.02, 0.04, 0.08, 0.82))
+	var panel := Rect2(56.0, cy - 250.0, W - 112.0, 445.0)
+	draw_rect(panel, Color(0.05, 0.08, 0.14, 0.95))
+	draw_rect(panel, Color("#4ade80") if won else Color("#f87171"), false, 2.0)
+
+	if duel.versus:
+		won = duel.verdict != "LOSE"
+	var title: String = duel.result_title() if duel.versus else "FINISH!" if won else (fail_reason if fail_reason != "" else "OUT")
+	draw_string(font, Vector2(0.0, cy - 190.0), title, HORIZONTAL_ALIGNMENT_CENTER, W, 38, Color("#4ade80") if won else Color("#f87171"))
+	for i in 3:
+		var pop := clampf((result_time - _star_time(i)) / 0.16, 0.0, 1.0)
+		var lit := stars[i] and pop > 0.0
+		var sx := W * 0.5 + float(i - 1) * 88.0
+		_draw_star(sx, cy - 132.0, 27.0 + (10.0 * (1.0 - pop) if lit else 0.0), lit)
+		_draw_star_goal(i, sx, cy - 88.0, Color("#e2e8f0") if stars[i] else Color("#64748b"))
+	draw_string(font, Vector2(0.0, cy - 30.0), "%06d" % score, HORIZONTAL_ALIGNMENT_CENTER, W, 38, Color("#facc15"))
+	if bool(last_run_summary.get("new_best", false)):
+		draw_string(font, Vector2(0.0, cy - 6.0), "NEW BEST", HORIZONTAL_ALIGNMENT_CENTER, W, 15, Color("#4ade80"))
+	draw_string(font, Vector2(0.0, cy + 16.0), "%.1f KM     KO %d" % [distance / 1000.0, takedowns], HORIZONTAL_ALIGNMENT_CENTER, W, 16, Color("#cbd5e1"))
+
+	if not duel.versus or (duel.connected() and duel.verdict != "" and not duel.my_ready):
+		_draw_button("retry", Rect2(106.0, cy + 36.0, 328.0, 68.0), "AGAIN", Color("#16a34a"), Color.WHITE, Color("#86efac"), 24)
+	elif duel.verdict != "":
+		draw_string(font, Vector2(0.0, cy + 78.0), "WAITING FOR FRIEND" if duel.connected() else "FRIEND LEFT", HORIZONTAL_ALIGNMENT_CENTER, W, 20, Color("#fbbf24"))
+	_draw_button("menu", Rect2(106.0, cy + 118.0, 328.0, 52.0), "HOME", Color("#1e293b"), Color.WHITE, Color("#64748b"), 17)
+
+# ─── ICONS (shapes, not font symbols, so they look the same on every device) ──
+
+func _draw_star(cx: float, cy: float, r: float, lit: bool) -> void:
+	var pts := PackedVector2Array()
+	for k in 10:
+		var ang := -PI * 0.5 + float(k) * PI / 5.0
+		pts.append(Vector2(cx, cy) + Vector2(cos(ang), sin(ang)) * (r if k % 2 == 0 else r * 0.46))
+	draw_colored_polygon(pts, Color("#facc15") if lit else Color(0.16, 0.21, 0.3))
+	pts.append(pts[0])
+	draw_polyline(pts, Color("#fef08a") if lit else Color(0.3, 0.37, 0.48), 1.6)
+
+# What earns each star: chequered flag, boss skull-car, three hearts.
+func _draw_star_goal(i: int, cx: float, cy: float, col: Color) -> void:
+	match i:
+		0:
+			for row in 3:
+				for c in 4:
+					if (row + c) % 2 == 0:
+						draw_rect(Rect2(cx - 10.0 + float(c) * 5.0, cy - 8.0 + float(row) * 5.0, 5.0, 5.0), col)
+			draw_line(Vector2(cx - 11.0, cy - 9.0), Vector2(cx - 11.0, cy + 11.0), col, 2.0)
+		1:
+			draw_rect(Rect2(cx - 7.0, cy - 9.0, 14.0, 20.0), col)
+			draw_rect(Rect2(cx - 5.0, cy - 4.0, 10.0, 5.0), Color("#0f172a"))
+			draw_colored_polygon(PackedVector2Array([Vector2(cx - 9.0, cy - 9.0), Vector2(cx - 9.0, cy - 15.0), Vector2(cx - 4.0, cy - 11.0), Vector2(cx, cy - 16.0), Vector2(cx + 4.0, cy - 11.0), Vector2(cx + 9.0, cy - 15.0), Vector2(cx + 9.0, cy - 9.0)]), Color("#ef4444"))
+		2:
+			for h_i in 3:
+				draw_colored_polygon(_make_heart_poly(cx + float(h_i - 1) * 15.0, cy, 12.0), col)
+
+func _draw_countdown() -> void:
+	var beat := fmod(countdown_timer, 0.5) / 0.5
+	var size := int(lerpf(84.0, 120.0, beat))
+	var y := player_y - 190.0
+	draw_string_outline(ThemeDB.fallback_font, Vector2(0.0, y), str(ceili(countdown_timer / 0.5)), HORIZONTAL_ALIGNMENT_CENTER, W, size, 14, Color(0.04, 0.07, 0.12, 0.85))
+	draw_string(ThemeDB.fallback_font, Vector2(0.0, y), str(ceili(countdown_timer / 0.5)), HORIZONTAL_ALIGNMENT_CENTER, W, size, Color.WHITE)
+
+# First two races only: a thumb shows drag, then double-tap. No words.
+func _draw_first_race_hint() -> void:
+	if state != State.PLAYING or int(save.data["runs"]) >= 2 or run_time > 9.0:
+		return
+	var t := fmod(run_time, 4.5)
+	var fade := clampf(minf(t, 4.5 - t) / 0.4, 0.0, 1.0)
+	var base := Vector2(W * 0.5, minf(player_y + 160.0, _vp().y - 90.0))
+	var col := Color(1.0, 1.0, 1.0, 0.85 * fade)
+	if run_time < 4.5:
+		for k in 4:
+			var d := Vector2.RIGHT.rotated(float(k) * PI * 0.5)
+			var tip := base + d * 62.0
+			var side := Vector2(-d.y, d.x) * 9.0
+			draw_colored_polygon(PackedVector2Array([tip, tip - d * 13.0 + side, tip - d * 13.0 - side]), col)
+		_draw_thumb(base + Vector2(sin(t * 3.2) * 30.0, 0.0), fade)
+	else:
+		var beat := fmod(t, 1.1)
+		for k in 2:
+			var age := beat - float(k) * 0.2
+			if age > 0.0 and age < 0.5:
+				draw_arc(base, 22.0 + age * 70.0, 0.0, TAU, 32, Color(0.4, 0.92, 1.0, (0.5 - age) * 1.8 * fade), 3.0)
+		_draw_thumb(base, fade)
+		var b := base + Vector2(0.0, -64.0)
+		draw_colored_polygon(PackedVector2Array([b + Vector2(5, -18), b + Vector2(-11, 3), b + Vector2(-1, 3), b + Vector2(-5, 19), b + Vector2(12, -3), b + Vector2(2, -3)]), Color(0.99, 0.87, 0.28, fade))
+
+func _draw_thumb(p: Vector2, fade: float) -> void:
+	draw_circle(p, 22.0, Color(1.0, 1.0, 1.0, 0.28 * fade))
+	draw_arc(p, 22.0, 0.0, TAU, 32, Color(1.0, 1.0, 1.0, 0.9 * fade), 2.6)

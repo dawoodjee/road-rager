@@ -1,0 +1,835 @@
+extends SceneTree
+# Usage: tests/run_all.sh   (or: SUITE=rules godot --headless --path . -s tests/run_tests.gd)
+# Suites: save, rules, layout, abuse, bot, human, duel, junk, wire, balance. SHARD picks the seeds or the car.
+
+const Main := preload("res://scenes/Main.tscn")
+const SaveManager := preload("res://scripts/save_manager.gd")
+const FakeLink := preload("res://tests/fake_link.gd")
+const DT := 1.0 / 60.0
+
+var fails := 0
+var checks := 0
+var suite := ""
+var shard := 0
+
+func _initialize() -> void:
+	suite = OS.get_environment("SUITE")
+	shard = int(OS.get_environment("SHARD"))
+	load("res://scripts/duel.gd").lan_targets.assign(["127.0.0.1:9"])
+	await process_frame
+	match suite:
+		"save": test_save()
+		"rules": test_rules()
+		"layout": await test_layout()
+		"abuse": test_abuse()
+		"bot": test_bot()
+		"human": test_human()
+		"duel": test_duel()
+		"junk": test_junk()
+		"wire": await test_wire()
+		"balance": test_balance()
+		_: ok(false, "unknown suite '%s'" % suite)
+	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
+	quit(1 if fails > 0 else 0)
+
+func ok(cond: bool, what: String) -> void:
+	checks += 1
+	if not cond:
+		fails += 1
+		print("FAIL  ", what)
+
+func game(run_seed := 1, car := "volt_hatch") -> Node:
+	var m := Main.instantiate()
+	root.add_child(m)
+	m.set_process(false)
+	m.sfx.enabled = false
+	m.car_id = car
+	m._start_run(run_seed)
+	return m
+
+func done(m: Node) -> void:
+	root.remove_child(m)
+	m.free()
+
+func steps(m: Node, seconds: float) -> void:
+	for i in int(seconds / DT):
+		m._process(DT)
+
+func touch(m: Node, down: bool, pos: Vector2, index := 0) -> void:
+	var e := InputEventScreenTouch.new()
+	e.pressed = down
+	e.position = pos
+	e.index = index
+	m._input(e)
+
+func drag(m: Node, pos: Vector2, index := 0) -> void:
+	var e := InputEventScreenDrag.new()
+	e.position = pos
+	e.index = index
+	m._input(e)
+
+func car_at(m: Node, x: float, y: float, spd: float, hp := 1) -> Dictionary:
+	m._spawn_traffic_car(0.0, false)
+	var tc: Dictionary = m.traffic[-1]
+	tc.merge({"x": x, "target_x": x, "y": y, "spd": spd, "hp": hp, "max_hp": hp, "fsd": false, "heavy": false, "hothead": false, "can_shift": false}, true)
+	return tc
+
+# ─── SAVE ─────────────────────────────────────────────────────────────────────
+
+func put(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+func fake_run(cleared := true) -> Dictionary:
+	return {"cleared": cleared, "car_id": "pony_gt", "team": "GAS", "score": 5000, "time_ms": 90000, "distance_m": 7500, "near_misses": 3, "takedowns": 2, "energy_pct": 40.0, "stars": 2}
+
+func test_save() -> void:
+	var dir := "user://savetest"
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir + "/save.json"
+	var wipe := func():
+		for f in DirAccess.get_files_at(dir):
+			DirAccess.remove_absolute(dir + "/" + f)
+
+	var bad: Array[String] = ["", "null", "[1,2", "[]", "7", "{", "{\"coins\":null}", "{\"coins\":\"abc\",\"unlocked_cars\":5}", "{\"device_id\":7,\"best_score\":-50}",
+		"{\"coins\":1e300,\"runs\":-1e300}", "{\"unlocked_cars\":[1,null,{}]}", "{\"selected_car\":\"nope\",\"style_mode\":\"nope\"}", "\u0001\u0002 junk", "{\"display_name\":\"" + "x".repeat(5000) + "\"}"]
+	for text in bad:
+		wipe.call()
+		put(path, text)
+		put(dir + "/sync_queue.json", text)
+		var s := SaveManager.new(dir)
+		var label := text.substr(0, 40)
+		for k in SaveManager.DEFAULTS:
+			ok(typeof(s.data[k]) == typeof(SaveManager.DEFAULTS[k]), "type of %s after loading %s" % [k, label])
+		ok(s.data["unlocked_cars"].has("volt_hatch") and s.data["unlocked_cars"].has("pony_gt"), "starters kept after " + label)
+		ok(int(s.data["coins"]) >= 0 and int(s.data["runs"]) >= 0, "no negative counters after " + label)
+		s.record_run(fake_run())
+		var again := SaveManager.new(dir)
+		ok(int(again.data["stages_cleared"]) >= 1 and int(again.data["best_score"]) >= 5000, "still records runs after " + label)
+
+	wipe.call()
+	var a := SaveManager.new(dir)
+	a.record_run(fake_run())
+	a.record_run(fake_run())
+	put(path, "{\"coins\": 12") # crash mid-write
+	var b := SaveManager.new(dir)
+	ok(b.recovered and int(b.data["runs"]) >= 1, "backup restores progress")
+	ok(b.data["device_id"] == a.data["device_id"], "same player after recovery")
+	b.save_data()
+	ok(int(SaveManager.new(dir).data["runs"]) >= 1, "saving after recovery keeps progress")
+
+	wipe.call()
+	put(path, "{\"coins\": 321.0, \"best_score\": 45630.0, \"future_thing\": {\"a\": 1}, \"best_ghost\": [1,2]}")
+	var old := SaveManager.new(dir)
+	ok(old.data["coins"] == 321 and old.data["best_score"] == 45630, "v0.6 save carries over")
+	ok(old.data.has("future_thing"), "unknown keys kept")
+	for i in 230:
+		old.enqueue_run({})
+	ok(old.sync_queue.size() == 200, "queue stays bounded")
+	var ids := {}
+	for ev in old.sync_queue:
+		ids[ev["client_event_id"]] = true
+	ok(ids.size() == 200, "event ids are unique")
+	ok(SaveManager.new("user://no/such/folder").data["runs"] == 0, "unwritable folder does not crash")
+	wipe.call()
+
+# ─── RULES ────────────────────────────────────────────────────────────────────
+
+func test_rules() -> void:
+	var m := game()
+	m._take_damage(1.0)
+	m._take_damage(1.0)
+	m._take_damage(0.2)
+	ok(is_equal_approx(m.hearts, 4.0), "one crash hurts once, got %.2f" % m.hearts)
+	m.invuln_timer = 0.0
+	m._take_damage(0.2)
+	m._take_damage(0.2)
+	ok(is_equal_approx(m.hearts, 3.8), "a scrape hurts once, got %.2f" % m.hearts)
+	m._take_damage(1.0)
+	ok(is_equal_approx(m.hearts, 2.8), "scraping the wall is no shield, got %.2f" % m.hearts)
+	m.hearts = 0.5
+	m.invuln_timer = 0.0
+	m._take_damage(1.0)
+	ok(m.state == m.State.DYING, "no hearts left means wreck")
+	m._take_damage(1.0)
+	steps(m, 4.0)
+	ok(m.state == m.State.EMPTY and m.fail_reason == "WRECKED", "wreck ends on the result card")
+	ok(m.stars == [false, false, false], "no stars for a wreck")
+	done(m)
+
+	for boss_beaten in [false, true]:
+		for h: float in [0.4, 3.0, 5.0]:
+			m = game()
+			m.boss_defeated = boss_beaten
+			m.boss_intro_done = true
+			m.hearts = h
+			m.distance = 7499.9
+			steps(m, 0.2)
+			ok(m.state == m.State.WIN, "crossing the line wins")
+			ok(m.stars == [true, boss_beaten, h >= 3.0], "stars for boss=%s hearts=%.1f" % [boss_beaten, h])
+			done(m)
+
+	# Rolling over the line: the win is already safe, then the card appears
+	m = game()
+	m.boss_intro_done = true
+	m.distance = 7499.9
+	steps(m, 0.2)
+	var saved: int = m.save.data["runs"]
+	var kept: float = m.distance
+	ok(m.finish_roll > 0.0 and saved > 0, "the win is saved before the victory roll")
+	touch(m, true, Vector2(270, 500))
+	m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	steps(m, 2.4)
+	ok(m.state == m.State.WIN and m.finish_roll <= 0.0 and m.result_time > 0.3, "the result card follows by itself")
+	ok(m.distance == kept and m.save.data["runs"] == saved, "the roll changes no result")
+	done(m)
+	# Slow motion ends by itself
+	m = game()
+	m.boss = {"active": true, "hp": 0.5, "max_hp": 5.0, "x": 200.0, "y": 300.0, "fsd": false}
+	m._damage_boss(1.0)
+	ok(m.boss_defeated and m.slowmo_timer > 0.0, "boss knockout plays in slow motion")
+	steps(m, 1.2)
+	ok(m.slowmo_timer == 0.0, "and back to full speed")
+	m.distance = 0.0
+	ok(m._golden() == 0.0, "races start at midday")
+	m.distance = 7000.0
+	ok(m._golden() == 1.0, "and finish at sunset")
+	done(m)
+
+	# App switching, from every state
+	m = game()
+	touch(m, true, Vector2(200, 700))
+	m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	m._notification(MainLoop.NOTIFICATION_APPLICATION_PAUSED)
+	ok(m.state == m.State.PAUSED and not m.pointer_down, "leaving the app pauses and lets go of the wheel")
+	var d: float = m.distance
+	steps(m, 1.0)
+	ok(m.distance == d, "nothing moves while paused")
+	m._resume()
+	ok(m.state == m.State.COUNTDOWN, "resume counts down")
+	steps(m, 0.5)
+	m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	ok(m.state == m.State.PAUSED, "can pause again during the countdown")
+	m._resume()
+	steps(m, 1.0)
+	ok(m.distance == d, "nothing moves during the countdown")
+	steps(m, 1.0)
+	ok(m.state == m.State.PLAYING and m.distance > d, "race continues")
+	m.distance = 6000.0
+	steps(m, 0.1)
+	ok(m.state == m.State.BOSS_INTRO, "boss is announced at 80%")
+	m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	m._resume()
+	steps(m, 1.6)
+	ok(m.state == m.State.BOSS_INTRO, "pause during the boss card returns to it")
+	steps(m, 2.6)
+	ok(m.state == m.State.PLAYING and m.boss["active"], "boss arrives")
+	for i in 6:
+		m._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		if m.state == m.State.TITLE:
+			break
+	ok(m.state == m.State.TITLE, "back button leads home, not out of the app")
+	done(m)
+
+	# Thumb survives the boss card, and swapping thumbs keeps control
+	m = game()
+	m.distance = 5999.0
+	touch(m, true, Vector2(200, 700))
+	steps(m, 0.3)
+	ok(m.state == m.State.BOSS_INTRO and m.pointer_down, "thumb stays on the wheel through the boss card")
+	steps(m, 2.6)
+	var vx: float = m.player_vx
+	drag(m, Vector2(230, 700))
+	ok(m.player_vx > vx, "steering works right after the boss card")
+	touch(m, true, Vector2(400, 700), 1)
+	touch(m, false, Vector2(230, 700), 0)
+	drag(m, Vector2(400, 700), 1)
+	vx = m.player_vx
+	drag(m, Vector2(380, 700), 1)
+	ok(m.player_vx < vx, "second thumb takes over")
+	done(m)
+
+	# Traffic queues up instead of driving through itself
+	m = game()
+	m.invuln_timer = 999.0
+	m.spawn_timer = 999.0
+	m.speed = 200.0
+	var slow := car_at(m, 109.0, 250.0, 200.0)
+	var fast := car_at(m, 109.0, 380.0, 250.0)
+	var worst := 999.0
+	for i in 240:
+		m.speed = 200.0
+		m.spawn_timer = 999.0
+		m.player_x = 400.0
+		m._process(DT)
+		worst = minf(worst, float(fast["y"]) - float(slow["y"]))
+	ok(worst > 50.0, "cars do not overlap, closest %.0f" % worst)
+	done(m)
+
+	# Frantic taps when the result card pops up
+	m = game()
+	m._finish_run(false, "WRECKED")
+	m.tap_buttons = {"retry": Rect2(0, 0, 540, 2000)}
+	touch(m, true, Vector2(270, 500))
+	ok(m.state == m.State.EMPTY, "early tap does not skip the result")
+	steps(m, 0.8)
+	m.tap_buttons = {"retry": Rect2(0, 0, 540, 2000)}
+	touch(m, true, Vector2(270, 500))
+	ok(m.state == m.State.PLAYING, "AGAIN works after a moment")
+	done(m)
+
+	# Same seed, same race
+	var ends: Array = []
+	for i in 2:
+		m = game(77)
+		seed(i) # decoration may differ
+		for k in 60 * 40:
+			m.hearts = 5.0
+			m.energy = 90.0
+			m.player_vx += sin(k * 0.05) * 30.0
+			m._process(DT)
+		ends.append([m.distance, m.score, m.player_x, m.near_misses, m.takedowns])
+		done(m)
+	ok(ends[0] == ends[1], "same seed gives the same race: %s" % [ends])
+
+# ─── LAYOUT ───────────────────────────────────────────────────────────────────
+
+func test_layout() -> void:
+	var sizes := {"phone": Vector2i(1080, 2400), "small phone": Vector2i(720, 1280), "iPad": Vector2i(1640, 2360), "iPad side": Vector2i(2360, 1640), "laptop": Vector2i(1440, 900), "ultrawide": Vector2i(3440, 1440), "fold": Vector2i(904, 2316)}
+	for id in sizes:
+		root.size = sizes[id]
+		await process_frame
+		var m := game()
+		var vp: Vector2 = m._vp()
+		ok(m._ox() >= 0.0 and is_equal_approx(m._ox() * 2.0 + 540.0, vp.x), "%s: column is centred" % id)
+		ok(m.player_y < vp.y - 200.0, "%s: room for a thumb under the car" % id)
+		for zoom: float in [1.0, 0.64]:
+			m.world_zoom = zoom
+			var wb: Rect2 = m._world_bounds()
+			var tl: Vector2 = m._world_to_screen(wb.position)
+			var br: Vector2 = m._world_to_screen(wb.end)
+			ok(tl.x <= -m._ox() and tl.y <= 0.0 and br.x >= vp.x - m._ox() and br.y >= vp.y, "%s: world covers the screen at zoom %.2f" % [id, zoom])
+		for inset: float in [0.0, 50.0]:
+			m.safe_top = inset
+			for st in [m.State.TITLE, m.State.PLAYING, m.State.PAUSED, m.State.WIN, m.State.EMPTY, m.State.COUNTDOWN, m.State.BOSS_INTRO, m.State.DYING]:
+				m.state = st
+				m.queue_redraw()
+				await process_frame
+				await process_frame
+				var rects: Array = m.tap_buttons.values()
+				for i in rects.size():
+					ok(Rect2(-4, 0, 552, vp.y).encloses(rects[i]), "%s: button on screen in state %d" % [id, st])
+					ok(rects[i].size.x >= 44.0 and rects[i].size.y >= 44.0, "%s: button big enough in state %d" % [id, st])
+					for j in i:
+						ok(not rects[i].intersects(rects[j]), "%s: buttons apart in state %d" % [id, st])
+		# Two-player screens
+		OS.set_environment("RR_RELAY", "ws://127.0.0.1:9")
+		m.duel.open_lobby()
+		for ph in [m.duel.Phase.CHOOSE, m.duel.Phase.WIFI, m.duel.Phase.ONLINE, m.duel.Phase.CODE, m.duel.Phase.TYPE, m.duel.Phase.MEET]:
+			m.duel.link = null
+			if ph == m.duel.Phase.WIFI:
+				m.duel.link = m.duel.NetLan.new()
+				for k in 5:
+					m.duel.link.found[k + 1] = {"ip": "", "port": 1, "car": k % 2, "age": 0.0}
+			m.duel.phase = ph
+			m.queue_redraw()
+			await process_frame
+			await process_frame
+			var rects: Array = m.tap_buttons.values()
+			ok(m.tap_buttons.has("menu"), "%s: way home in phase %d" % [id, ph])
+			for i in rects.size():
+				ok(Rect2(0, 0, 540, vp.y).encloses(rects[i]) and rects[i].size.x >= 44.0 and rects[i].size.y >= 44.0, "%s: two-player button fits in phase %d" % [id, ph])
+				for j in i:
+					ok(not rects[i].intersects(rects[j]), "%s: two-player buttons apart in phase %d" % [id, ph])
+		# A real tap lands on the button that is drawn there
+		m._go_home()
+		m.queue_redraw()
+		await process_frame
+		await process_frame
+		var gas: Rect2 = m.tap_buttons["pick_gas"]
+		touch(m, true, gas.get_center() + Vector2(m._ox(), 0))
+		ok(m.car_id == "pony_gt", "%s: tap hits what you see" % id)
+		done(m)
+
+# ─── ABUSE: random input, lag, app switching, resizing ───────────────────────
+
+func test_abuse() -> void:
+	for run_i in 6:
+		var id := shard * 6 + run_i
+		var r := RandomNumberGenerator.new()
+		r.seed = id
+		seed(id)
+		var m := game(id, "volt_hatch" if id % 2 == 0 else "pony_gt")
+		var frames: Array[float] = [DT, 1.0 / 144.0, 1.0 / 20.0, 0.0, 4.0]
+		for i in 6000:
+			var dt: float = DT if r.randf() < 0.9 else frames[r.randi_range(0, 4)]
+			var pos := Vector2(r.randf_range(-50, 600), r.randf_range(-50, 1300))
+			match r.randi_range(0, 40):
+				0, 1, 2, 3: touch(m, true, pos, r.randi_range(0, 4))
+				4, 5, 6: touch(m, false, pos, r.randi_range(0, 4))
+				7, 8, 9, 10, 11, 12: drag(m, pos, r.randi_range(0, 4))
+				13: m._try_activate_boost()
+				14: if r.randf() < 0.1: m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+				15, 16: m._resume()
+				17: if r.randf() < 0.1 and m.state != m.State.TITLE: m._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+				18: if r.randf() < 0.1: m._cycle_style()
+				19: if r.randf() < 0.05: m.distance += 2500.0
+				20: if r.randf() < 0.05: m._start_run(r.randi_range(0, 99))
+			m._process(dt)
+			if not (is_finite(m.player_x) and is_finite(m.speed) and is_finite(m.score) and m.player_x > 60.0 and m.player_x < 480.0 and m.hearts >= 0.0 and m.hearts <= 5.0 and m.energy >= 0.0 and m.energy <= 100.0 and m.boost >= 0.0 and m.boost <= 100.0 and m.speed >= 0.0 and m.speed < 500.0):
+				ok(false, "seed %d frame %d: impossible state x=%s speed=%s hearts=%s" % [id, i, m.player_x, m.speed, m.hearts])
+				break
+			if m.traffic.size() > 8 or m.sparks.size() > 400 or m.smoke_puffs.size() > 300 or m.skid_marks.size() > 500 or m.pickups.size() > 8:
+				ok(false, "seed %d frame %d: things pile up" % [id, i])
+				break
+		ok(true, "survived")
+		done(m)
+
+# ─── BOT: a careful driver, to measure how hard the game is ───────────────────
+
+func drive(m: Node) -> void:
+	steer(m, pick_lane(m))
+
+func pick_lane(m: Node) -> int:
+	var best_lane := 0
+	var best := -INF
+	for lane in 4:
+		var x: float = m._lane_center(lane)
+		var val: float = -absf(x - m.player_x) * 0.9
+		for tc in m.traffic:
+			if absf(tc["x"] - x) < 50.0 and not tc["wrecked"]:
+				var ahead: float = m.player_y - tc["y"]
+				if ahead > -90.0 and ahead < 330.0:
+					val -= 420.0 - maxf(0.0, ahead)
+				elif ahead <= -90.0 and tc["spd"] > m.speed + 10.0:
+					val -= 260.0
+		for hz in m.hazards:
+			var ahead: float = m.player_y - hz["y"]
+			if absf(hz["x"] - x) < 44.0 and ahead > 0.0 and ahead < 300.0:
+				val -= 150.0
+		for pk in m.pickups:
+			var ahead: float = m.player_y - pk["y"]
+			if absf(pk["x"] - x) < 30.0 and ahead > 0.0 and ahead < 700.0:
+				val += 190.0
+		if m.boss.get("active", false) and absf(m.boss["x"] - x) < 50.0:
+			val += 200.0 if m.boosting else -200.0
+		if val > best:
+			best = val
+			best_lane = lane
+	return best_lane
+
+func steer(m: Node, lane: int) -> void:
+	var dx: float = m._lane_center(lane) - m.player_x
+	m.player_vx = lerpf(m.player_vx, clampf(dx * 5.0, -330.0, 330.0), 0.25)
+	m.pointer_down = true
+	m.drag_throttle = 0.75
+	if m.boost > 60.0 and m.boss.get("active", false) and absf(m.boss["x"] - m.player_x) < 90.0:
+		m._try_activate_boost()
+
+func test_bot() -> void:
+	var team: String = ["volt_hatch", "pony_gt"][shard % 2]
+	var wins := 0
+	var three := 0
+	var total := 12
+	for i in total:
+		var m := game(1000 + shard * 100 + i, team)
+		seed(i)
+		var t := 0.0
+		while t < 200.0 and m.state != m.State.WIN and m.state != m.State.EMPTY:
+			drive(m)
+			m._process(DT)
+			t += DT
+		ok(t < 200.0, "every race ends")
+		wins += 1 if m.state == m.State.WIN else 0
+		three += 1 if m.stars.count(true) == 3 else 0
+		print("  %s seed %d: %s %.0fs %dm hearts %.1f boss %s ko %d score %d" % [team, i, m.fail_reason, m.run_time, m.distance, m.hearts, m.boss_defeated, m.takedowns, m.score])
+		done(m)
+	print("BOT %s: %d/%d finished, %d with 3 stars" % [team, wins, total, three])
+	ok(wins >= 3, "%s: a careful driver can finish" % team)
+
+# Closer to a person: looks up a few times a second, sometimes picks wrong, likes to ram.
+func test_human() -> void:
+	var team: String = ["volt_hatch", "pony_gt"][shard % 2]
+	var wins := 0
+	var star_sum := 0
+	var total := 40
+	var dist := 0.0
+	for i in total:
+		var m := game(5000 + i, team)
+		seed(i)
+		var r := RandomNumberGenerator.new()
+		r.seed = i
+		var lane := 1
+		var look := 0.0
+		var t := 0.0
+		while t < 200.0 and m.state != m.State.WIN and m.state != m.State.EMPTY:
+			look -= DT
+			if look <= 0.0:
+				look = r.randf_range(0.3, 0.65)
+				lane = pick_lane(m) if r.randf() < 0.8 else r.randi_range(0, 3)
+			steer(m, lane)
+			if m.boost >= 99.0 and r.randf() < 0.01:
+				m._try_activate_boost()
+			m._process(DT)
+			t += DT
+		ok(t < 200.0, "every race ends")
+		wins += 1 if m.state == m.State.WIN else 0
+		star_sum += m.stars.count(true)
+		dist += m.distance
+		done(m)
+	print("BOT human %s: %d/%d finished, %.1f stars on average, %.1f km on average" % [team, wins, total, float(star_sum) / total, dist / total / 1000.0])
+	# Only the lower limit is enforced. A bot cannot tell us if it is too easy; real players do.
+	ok(wins >= total * 0.25, "%s: a casual driver can finish" % team)
+
+# ─── TWO PLAYERS ──────────────────────────────────────────────────────────────
+
+func duelists(links: Array, swap := 0) -> Array:
+	var out: Array = []
+	for i in 2:
+		var m := Main.instantiate()
+		root.add_child(m)
+		m.set_process(false)
+		m.sfx.enabled = false
+		m.car_id = ["volt_hatch", "pony_gt"][(i + swap) % 2]
+		m.state = m.State.LOBBY
+		m.duel.meet(links[i])
+		out.append(m)
+	return out
+
+func both(g: Array, seconds: float, driving := true) -> void:
+	for i in int(seconds / DT):
+		for m in g:
+			if driving and m.state == m.State.PLAYING:
+				drive(m)
+			m._process(DT)
+
+func sane(m: Node) -> bool:
+	return is_finite(m.player_x) and is_finite(m.speed) and is_finite(m.distance) and m.player_x > 60.0 and m.player_x < 480.0 and m.speed >= 0.0 and m.speed < 500.0 and m.hearts >= 0.0 and m.hearts <= 5.0 and m.traffic.size() <= 14 and m.duel.parked.size() <= 6
+
+# name, lag, jitter, loss
+const NETS := [["perfect", 0.0, 0.0, 0.0], ["wifi", 0.008, 0.02, 0.02], ["internet", 0.06, 0.04, 0.05], ["bad 4G", 0.2, 0.15, 0.2]]
+
+func test_duel() -> void:
+	var net: Array = NETS[shard % 4]
+	var touches := 0
+	var host_wins := 0
+	var ev_wins := 0
+	var car_sum := 0.0
+	var worst_rival := 0.0
+	var shared := 0
+	for n in 4:
+		var links := FakeLink.pair(n + 1, net[1], net[2], net[3])
+		var g := duelists(links, n / 2)
+		seed(shard * 100 + n)
+		both(g, 4.0, false)
+		ok(g[0].duel.versus and g[1].duel.versus, "%s %d: both start" % [net[0], n])
+		ok(str(g[0].duel.track) == str(g[1].duel.track) and g[0].duel.track.size() > 30, "%s %d: same road" % [net[0], n])
+		ok(absf(g[0].duel.clock - g[1].duel.clock) < 0.06 + net[1] + net[2] * 2.0, "%s %d: clocks agree within %.3f" % [net[0], n, absf(g[0].duel.clock - g[1].duel.clock)])
+		var t := 0.0
+		var gap_sum := 0.0
+		var samples := 0
+		var r := RandomNumberGenerator.new()
+		r.seed = n
+		var alive := true
+		while t < 260.0 and (g[0].duel.verdict == "" or g[1].duel.verdict == ""):
+			for i in 2:
+				var m: Node = g[i]
+				if m.state == m.State.PLAYING:
+					var near: bool = not m.duel.rival.is_empty() and absf(m.duel.rival_at() - m.distance) < 14.0
+					drive(m)
+					if near and i == n % 2: # one of the two goes hunting
+						m.player_vx = clampf((m.duel.rival["sx"] - m.player_x) * 7.0, -330.0, 330.0)
+						if m.duel._touch_cd > 0.44:
+							touches += 1
+				m._process(DT)
+				if alive and not sane(m):
+					alive = false
+					ok(false, "%s %d: impossible state" % [net[0], n])
+			t += DT
+			if g[0].state == g[0].State.PLAYING and g[1].state == g[1].State.PLAYING and not g[0].duel.rival.is_empty() and not g[1].duel.rival.is_empty():
+				gap_sum += absf(g[0].duel.rival_at() - g[1].distance)
+				samples += 1
+				var owners := {}
+				for tc in g[0].traffic:
+					if tc.has("id") and not tc["mirror"]:
+						owners[tc["id"]] = tc
+				for tc in g[1].traffic:
+					if owners.has(tc["id"]) and tc["mirror"] and not tc["wrecked"]:
+						shared += 1
+						car_sum += absf(g[0].duel.road_at(owners[tc["id"]]["y"]) - g[1].duel.road_at(tc["y"]))
+		worst_rival = maxf(worst_rival, gap_sum / maxi(1, samples))
+		ok(t < 260.0, "%s %d: race ends" % [net[0], n])
+		var v := [g[0].duel.verdict, g[1].duel.verdict]
+		ok(v == ["WIN", "LOSE"] or v == ["LOSE", "WIN"], "%s %d: both agree who won, got %s" % [net[0], n, v])
+		host_wins += 1 if v[0] == "WIN" else 0
+		ev_wins += 1 if (v[0] == "WIN") == (n < 2) else 0
+		ok(int(g[0].save.data["best_score"]) == 0, "solo best score untouched")
+		# Rematch needs both
+		both(g, 1.0)
+		g[0].duel.again()
+		both(g, 1.5)
+		ok(g[0].state == g[0].State.WIN, "%s %d: rematch waits for the friend" % [net[0], n])
+		g[1].duel.again()
+		both(g, 3.5)
+		ok(g[0].duel.clock < 5.0 and g[1].duel.clock < 5.0 and g[0].duel.verdict == "" and g[0].distance > 1.0 and g[1].distance > 1.0, "%s %d: rematch runs" % [net[0], n])
+		for m in g:
+			done(m)
+	print("BOT duel %s: host won %d, EV won %d of 4, %d contacts, %d shared-car frames, friend off by %.1f m, shared cars off by %.1f m" % [net[0], host_wins, ev_wins, touches, shared, worst_rival, car_sum / maxi(1, shared)])
+	ok(shared > 200, "%s: the two games share traffic" % net[0])
+	ok(car_sum / maxi(1, shared) < 6.0, "%s: shared cars are in the same place, off by %.1f m" % [net[0], car_sum / maxi(1, shared)])
+	ok(worst_rival < 6.0, "%s: friend is drawn where they are, off by %.1f m" % [net[0], worst_rival])
+
+	# Shoves arrive and hurt once
+	var links2 := FakeLink.pair(9, net[1], net[2], 0.0)
+	var h := duelists(links2)
+	both(h, 4.0, false)
+	for m in h:
+		m.traffic.clear()
+		m.hazards.clear()
+		m.distance = 1000.0
+		m.speed = 200.0
+		m.spawn_timer = 99.0
+		m.rear_spawn_timer = 99.0
+		m.duel._track_i = 9999
+	h[0].player_x = 200.0
+	h[1].player_x = 260.0
+	both(h, 0.7, false)
+	h[1].distance = h[0].distance
+	h[1].speed = h[0].speed
+	h[0].player_x = 200.0
+	h[1].player_x = 260.0
+	h[1].player_vx = 0.0
+	h[1].hearts = 5.0
+	h[1].invuln_timer = 0.0
+	h[0].player_vx = 400.0
+	var pushed := 0.0
+	for i in 60:
+		if i < 14:
+			h[0].player_vx = maxf(h[0].player_vx, 300.0) if h[0].duel._touch_cd <= 0.0 and h[0].duel._my_shove_age > 5.0 else h[0].player_vx
+		both(h, DT * 1.5, false)
+		pushed = maxf(pushed, h[1].player_x)
+	ok(h[0].duel._my_shove_age < 3.0, "%s: a side slam is a shove" % net[0])
+	ok(pushed > 285.0 and h[1].hearts < 5.0 and h[1].hearts >= 4.0, "%s: friend is knocked aside and hurt once, x %.0f hearts %.1f" % [net[0], pushed, h[1].hearts])
+	# A wreck costs time, not the race
+	h[1].invuln_timer = 0.0
+	h[1].scrape_timer = 0.0
+	h[1].hearts = 0.1
+	h[1]._take_damage(1.0)
+	ok(h[1].state == h[1].State.DYING, "wrecked")
+	both(h, 3.0, false)
+	ok(h[1].state == h[1].State.PLAYING and h[1].hearts > 0.0, "back on the road")
+	h[1].energy = 0.0
+	both(h, 3.0, false)
+	ok(h[1].state == h[1].State.PLAYING and h[1].energy > 0.0, "empty tank is not the end")
+	# Pausing stops only you
+	var d0: float = h[0].distance
+	var d1: float = h[1].distance
+	h[0]._pause()
+	both(h, 2.0)
+	ok(h[0].distance == d0 and h[1].distance > d1 + 50.0, "%s: pausing stops only you" % net[0])
+	h[0]._resume()
+	both(h, 2.0)
+	ok(h[0].state == h[0].State.PLAYING and h[0].duel.racing(), "back in the same race")
+	# Friend vanishes: silence, or a clean goodbye
+	if shard % 2 == 0:
+		h[1]._go_home()
+	else:
+		links2[1].other = null
+		links2[0].other = null
+	both([h[0]], 12.0)
+	ok(h[0].duel.link == null and h[0].duel.versus and h[0].duel.rival.is_empty(), "%s: notices the friend left" % net[0])
+	for tc in h[0].traffic:
+		ok(not tc.get("mirror", false), "keeps the traffic")
+	h[0].distance = 7499.0
+	h[0].invuln_timer = 9.0
+	both([h[0]], 1.0)
+	ok(h[0].state == h[0].State.WIN and h[0].duel.verdict == "ALONE", "finishes alone")
+	h[0]._go_home()
+	h[0]._start_run(3)
+	steps(h[0], 1.0)
+	ok(not h[0].duel.versus and h[0].state == h[0].State.PLAYING, "solo works afterwards")
+	for m in h:
+		done(m)
+
+# Two ordinary drivers, to see if either team is favoured and if races stay close.
+func test_balance() -> void:
+	var total := 10
+	var ev := 0
+	var swaps := 0
+	var end_gap := 0.0
+	var touches := 0
+	for n in total:
+		var g := duelists(FakeLink.pair(shard * 50 + n, 0.03, 0.02, 0.02), n % 2)
+		seed(shard * 50 + n)
+		var r := RandomNumberGenerator.new()
+		r.seed = shard * 50 + n
+		var lane := [1, 2]
+		var look := [0.0, 0.0]
+		var ahead := 0
+		var t := 0.0
+		while t < 260.0 and (g[0].duel.verdict == "" or g[1].duel.verdict == ""):
+			for i in 2:
+				var m: Node = g[i]
+				look[i] -= DT
+				if look[i] <= 0.0:
+					look[i] = r.randf_range(0.3, 0.65)
+					lane[i] = pick_lane(m) if r.randf() < 0.8 else r.randi_range(0, 3)
+				if m.state == m.State.PLAYING:
+					steer(m, lane[i])
+					if m.boost >= 60.0 and r.randf() < 0.01:
+						m._try_activate_boost()
+					touches += 1 if m.duel._touch_cd > 0.445 else 0
+				m._process(DT)
+			t += DT
+			var gap: float = g[0].distance - g[1].distance
+			if absf(gap) > 3.0 and int(signf(gap)) != ahead:
+				swaps += 1 if ahead != 0 else 0
+				ahead = int(signf(gap))
+		ok(g[0].duel.verdict != "" and g[1].duel.verdict != "" and g[0].duel.verdict != g[1].duel.verdict, "race %d ends with one winner" % n)
+		ev += 1 if (g[0].duel.verdict == "WIN") == (g[0].car_id == "volt_hatch") else 0
+		end_gap += absf(g[0].duel.my_finish - g[1].duel.my_finish)
+		for m in g:
+			done(m)
+	print("BOT balance: EV won %d of %d, lead changed %.1f times a race, %.1f contacts, won by %.1fs on average" % [ev, total, float(swaps) / total, float(touches) / total, end_gap / total])
+
+# Random and damaged packets, random taps, app switching and drop-outs, all at once.
+func test_junk() -> void:
+	for n in 5:
+		var id := shard * 5 + n
+		var r := RandomNumberGenerator.new()
+		r.seed = id
+		seed(id)
+		var links := FakeLink.pair(id, 0.05, 0.1, 0.1)
+		var g := duelists(links)
+		var last: Array[PackedByteArray] = []
+		var good := true
+		for i in 5000:
+			for k in 2:
+				var m: Node = g[k]
+				if m.state == m.State.PLAYING:
+					drive(m)
+				m._process(DT if r.randf() < 0.97 else r.randf_range(0.0, 1.5))
+				if not sane(m):
+					ok(false, "seed %d frame %d: impossible state" % [id, i])
+					good = false
+			if not good:
+				break
+			for l in links:
+				if l._flying.size() > 0 and r.randf() < 0.1:
+					last.append(l._flying[-1][1].duplicate())
+					if last.size() > 40:
+						last.pop_front()
+			if r.randf() < 0.25:
+				var junk := PackedByteArray()
+				if r.randf() < 0.5 and last.size() > 0: # a real packet with damage
+					junk = last[r.randi_range(0, last.size() - 1)].duplicate()
+					for c in r.randi_range(1, 4):
+						junk[r.randi_range(1, junk.size() - 1) if junk.size() > 1 else 0] = r.randi_range(0, 255)
+					if junk[0] == 1 or junk[0] == 9: # those two are allowed to hang up
+						junk[0] = 3
+				else:
+					junk.resize(r.randi_range(1, 400))
+					for c in junk.size():
+						junk[c] = r.randi_range(0, 255)
+					junk[0] = r.randi_range(2, 8)
+				links[r.randi_range(0, 1)]._receive(junk)
+			var m: Node = g[r.randi_range(0, 1)]
+			var x := r.randf()
+			if x < 0.02:
+				touch(m, true, Vector2(r.randf_range(0, 540), r.randf_range(0, 900)), r.randi_range(0, 3))
+			elif x < 0.024:
+				m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+			elif x < 0.06:
+				m._resume()
+			elif x < 0.062:
+				m.distance = minf(7400.0, m.distance + 900.0)
+			elif x < 0.08:
+				m.duel.again()
+		ok(good, "seed %d survived" % id)
+		ok(g[0].duel.link != null, "seed %d: junk never ends a race" % id)
+		links[0].close()
+		both(g, 1.0)
+		for m in g:
+			m._go_home()
+			done(m)
+	# Different versions of the game say so and stay in the lobby
+	var pair := FakeLink.pair(1, 0.01, 0.0, 0.0)
+	var v := duelists(pair)
+	pair[0].inbox.append(PackedByteArray([1, 99, 0, 0, 0, 0, 0]))
+	v[0]._process(DT)
+	ok(v[0].duel.notice == "UPDATE BOTH GAMES" and v[0].state == v[0].State.LOBBY, "version mismatch is explained")
+	for m in v:
+		m._go_home()
+		done(m)
+
+# The real thing: actual sockets on this computer, for same Wi-Fi and for the relay.
+func wait_for(what: Callable, seconds: float, g: Array) -> bool:
+	var end := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < end:
+		for m in g:
+			m._process(DT)
+		if what.call():
+			return true
+		await create_timer(DT).timeout
+	return false
+
+func test_wire() -> void:
+	var g: Array = []
+	for i in 2:
+		var m := Main.instantiate()
+		root.add_child(m)
+		m.set_process(false)
+		m.sfx.enabled = false
+		m.state = m.State.LOBBY
+		m.duel.my_id = 1000 + i
+		g.append(m)
+	var a: Node = g[0]
+	var b: Node = g[1]
+	for both_tap in [false, true]:
+		for i in 2:
+			g[i].duel.leave()
+			g[i].state = g[i].State.LOBBY
+			var lan = a.duel.NetLan.new()
+			var other_port: Array[String] = ["127.0.0.1:%d" % (47711 + (1 - i) * 10)]
+			lan.open(1000 + i, i, 1, 47710 + i * 10, 47711 + i * 10, other_port)
+			g[i].duel.link = lan
+			g[i].duel.phase = g[i].duel.Phase.WIFI
+		ok(await wait_for(func(): return a.duel.link.found.has(1001) and b.duel.link.found.has(1000), 6.0, g), "wifi: both see each other")
+		b.duel.tap("vs_join_1000")
+		if both_tap:
+			a.duel.tap("vs_join_1001")
+		ok(await wait_for(func(): return a.duel.versus and b.duel.versus and a.distance > 1.0 and b.distance > 1.0 and not a.duel.rival.is_empty() and not b.duel.rival.is_empty(), 8.0, g), "wifi: race starts, both tapped: %s" % both_tap)
+		ok(a.duel.link != null and b.duel.link != null and a.duel.link.is_host != b.duel.link.is_host, "wifi: exactly one host")
+		b._go_home()
+		ok(await wait_for(func(): return a.duel.link == null, 8.0, [a]), "wifi: goodbye arrives")
+		a._go_home()
+
+	var port := 47790
+	var pid := OS.create_process("python3", [ProjectSettings.globalize_path("res://server/relay.py"), "--port", str(port)])
+	OS.set_environment("RR_RELAY", "ws://127.0.0.1:%d" % port)
+	await create_timer(1.0).timeout
+	a.duel.open_lobby()
+	ok(a.duel.phase == a.duel.Phase.CHOOSE, "online is offered when a relay is set")
+	a.duel.tap("vs_new")
+	ok(await wait_for(func(): return a.duel.link.code != "", 6.0, [a]), "relay: gives a code")
+	b.duel.open_lobby()
+	b.duel._open_online("BBBB" if a.duel.link.code != "BBBB" else "CCCC")
+	ok(await wait_for(func(): return b.duel.notice == "WRONG CODE", 6.0, g), "relay: wrong code is explained, got '%s'" % b.duel.notice)
+	b.duel.tap("vs_type")
+	for ch in a.duel.link.code:
+		b.duel.tap("vs_key_" + ch)
+	ok(await wait_for(func(): return a.duel.versus and b.duel.versus and a.distance > 60.0 and b.distance > 60.0 and not a.duel.rival.is_empty(), 12.0, g), "relay: race runs")
+	ok(a.duel.link != null and a.duel.link.is_host and absf(a.duel.rival_at() - b.distance) < 8.0, "relay: friend is where they should be")
+	b._go_home()
+	ok(await wait_for(func(): return a.duel.link == null and a.duel.versus, 8.0, [a]), "relay: friend leaving is noticed")
+	a._go_home()
+	OS.kill(pid)
+	await create_timer(0.3).timeout
+	a.duel.open_lobby()
+	a.duel.tap("vs_online")
+	a.duel.tap("vs_new")
+	ok(await wait_for(func(): return a.duel.notice == "NO INTERNET", 10.0, [a]), "relay down is explained, got '%s'" % a.duel.notice)
+	for m in g:
+		m._go_home()
+		done(m)

@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Road Rager relay: pairs two games by a 4-letter code and passes their packets along.
+
+Plain Python 3.9+, nothing to install.    python3 relay.py --port 47620
+It keeps nothing on disk, logs no addresses, and never looks inside a packet.
+Run it behind nginx for wss:// (see README.md in this folder).
+"""
+import argparse, asyncio, base64, hashlib, secrets, struct, time
+
+LETTERS = "BCDFGHJKLMNPQRSTVWXZ"
+MAX_PACKET = 2048
+MAX_ROOMS = 500
+MAX_CONNECTIONS = 1200
+MAX_PER_SECOND = 150     # packets from one player
+WAIT_LIMIT = 600         # seconds a code stays open with nobody joining
+IDLE_LIMIT = 30          # seconds of silence before a player counts as gone
+HELLO_LIMIT = 10         # seconds to finish connecting and say NEW or JOIN
+GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+rooms = {}
+connections = 0
+
+
+class Gone(Exception):
+    pass
+
+
+class Player:
+    def __init__(self, reader, writer):
+        self.r, self.w = reader, writer
+        self.other = None
+        self.window, self.count = 0.0, 0
+
+    async def handshake(self):
+        head = await self.r.readuntil(b"\r\n\r\n")
+        fields = {}
+        for line in head.decode("latin-1").split("\r\n")[1:]:
+            k, _, v = line.partition(":")
+            fields[k.strip().lower()] = v.strip()
+        key = fields.get("sec-websocket-key")
+        if not key or fields.get("upgrade", "").lower() != "websocket":
+            self.w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\nRoad Rager relay\n")
+            raise Gone
+        accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+        self.w.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                      f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+
+    def frame(self, op, data):
+        if self.w.is_closing():
+            return
+        n = len(data)
+        head = bytes([0x80 | op, n]) if n < 126 else bytes([0x80 | op, 126]) + struct.pack(">H", n)
+        self.w.write(head + data)
+
+    def say(self, text):
+        self.frame(1, text.encode())
+
+    async def packet(self):
+        """Next whole text or binary message as (op, data). Small games never split messages, so neither may anyone."""
+        while True:
+            a, b = await self.r.readexactly(2)
+            op, n = a & 15, b & 127
+            if not a & 0x80 or not b & 0x80 or a & 0x70:
+                raise Gone
+            if n == 126:
+                n = struct.unpack(">H", await self.r.readexactly(2))[0]
+            if n > MAX_PACKET:
+                raise Gone
+            mask = await self.r.readexactly(4)
+            raw = await self.r.readexactly(n)
+            data = bytes(c ^ mask[i & 3] for i, c in enumerate(raw))
+            now = time.monotonic()
+            if now - self.window > 1.0:
+                self.window, self.count = now, 0
+            self.count += 1
+            if self.count > MAX_PER_SECOND or op == 8:
+                raise Gone
+            if op == 9:
+                self.frame(10, data)
+            elif op in (1, 2):
+                return op, data
+
+
+async def play(p):
+    code = None
+    try:
+        await asyncio.wait_for(p.handshake(), HELLO_LIMIT)
+        op, data = await asyncio.wait_for(p.packet(), HELLO_LIMIT)
+        words = data.decode("ascii", "replace").split()
+        if op != 1 or not words:
+            raise Gone
+        if words[0] == "NEW":
+            if len(rooms) >= MAX_ROOMS:
+                p.say("BUSY")
+                await asyncio.sleep(1.0)
+                raise Gone
+            while code is None or code in rooms:
+                code = "".join(secrets.choice(LETTERS) for _ in range(4))
+            rooms[code] = p
+            p.say("CODE " + code)
+        elif words[0] == "JOIN" and len(words) == 2 and words[1] in rooms:
+            host = rooms.pop(words[1])
+            p.other, host.other = host, p
+            host.say("PEER")
+            p.say("PEER")
+        else:
+            await asyncio.sleep(1.0)  # makes guessing codes slow
+            p.say("NOROOM")
+            await asyncio.sleep(1.0)  # let the answer arrive before hanging up
+            raise Gone
+        started = time.monotonic()
+        reading = asyncio.ensure_future(p.packet())
+        try:
+            while True:
+                done, _ = await asyncio.wait({reading}, timeout=IDLE_LIMIT)
+                if not done:
+                    if p.other is not None or time.monotonic() - started > WAIT_LIMIT:
+                        raise Gone
+                    continue
+                op, data = reading.result()
+                if op == 2 and p.other is not None:
+                    if p.other.w.transport.get_write_buffer_size() < 65536:
+                        p.other.frame(2, data)
+                reading = asyncio.ensure_future(p.packet())
+        finally:
+            reading.cancel()
+    except (Gone, asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, OSError, ValueError):
+        pass
+    finally:
+        if code is not None and rooms.get(code) is p:
+            del rooms[code]
+        if p.other is not None:
+            p.other.say("GONE")
+            p.other.other = None
+            p.other = None
+
+
+async def serve(reader, writer):
+    global connections
+    connections += 1
+    try:
+        if connections <= MAX_CONNECTIONS:
+            await play(Player(reader, writer))
+    finally:
+        connections -= 1
+        try:
+            if writer.can_write_eof():
+                await asyncio.wait_for(writer.drain(), 2)
+            writer.close()
+        except (OSError, asyncio.TimeoutError):
+            pass
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="127.0.0.1", help="stay on 127.0.0.1 when nginx is in front")
+    ap.add_argument("--port", type=int, default=47620)
+    a = ap.parse_args()
+    server = await asyncio.start_server(serve, a.host, a.port, limit=8192)
+    print(f"relay on {a.host}:{a.port}", flush=True)
+    async with server:
+        await server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
