@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Road Rager: electric or gas, one coast road</title>
+<meta name="description" content="A free arcade road racer for your browser. Pick electric or gas, shunt rivals off the road and beat the boss before sunset.">
+<meta name="theme-color" content="#f1d59a">
+<meta property="og:title" content="Road Rager">
+<meta property="og:description" content="Electric or gas. One coast road. Beat the boss before sunset.">
+<link rel="icon" href="icon.png">
+<style>
+*{box-sizing:border-box;margin:0}
+:root{--sand:#f1d59a;--dune:#e4c17a;--wet:#cca35e;--road:#424954;--line:#f8fafc;--ink:#0f172a;--ev:#22d3ee;--gas:#f97316}
+html{background:var(--sand)}
+body{min-height:100svh;overflow-x:hidden;color:var(--line);font:500 18px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;position:relative}
+.coast{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+main{width:min(100% - 56px,680px);min-height:100svh;margin:auto;background:var(--road);border-inline:6px solid #323842;position:relative;padding:40px 36px 56px}
+main:before,main:after{content:"";position:absolute;top:0;bottom:0;width:2px;background:#f8fafcb8}
+main:before{left:8px}main:after{right:8px}
+h1{font-size:clamp(46px,12vw,92px);line-height:.92;font-weight:900;letter-spacing:-.035em;text-transform:uppercase}
+.lead{font-size:clamp(19px,4.6vw,23px);margin:16px 0 26px;max-width:24em;text-wrap:balance}
+.play{display:block;text-align:center;background:#16a34a;color:#fff;border:2px solid #86efac;padding:19px;font-size:25px;font-weight:800;text-decoration:none}
+.play:hover{background:#15803d}.play:focus-visible{outline:4px solid #facc15;outline-offset:3px}
+.small{font-size:15px;color:#d5dbe4;margin-top:10px;text-align:center}
+.shot{display:block;width:min(100%,340px);height:auto;margin:38px auto;border:3px solid var(--ink);box-shadow:8px 10px 0 #0f172a47}
+.check{height:32px;margin:0 -28px 34px;background:conic-gradient(#0f172a 25%,#fff 0 50%,#0f172a 0 75%,#fff 0) 0 0/32px 32px}
+.teams{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.teams h2{font-size:27px;line-height:1.1;margin-bottom:6px}
+.ev{border-top:5px solid var(--ev);padding-top:14px}.gas{border-top:5px solid var(--gas);padding-top:14px}
+h3{font-size:22px;margin:38px 0 8px}
+@media(max-width:460px){main{padding:30px 24px 44px}.check{margin-inline:-16px}.teams{gap:16px;font-size:16px}}
+</style>
+</head>
+<body>
+<svg class="coast" preserveAspectRatio="none" viewBox="0 0 100 100" aria-hidden="true">
+<rect width="100" height="100" fill="#f1d59a"/>
+<path d="M0 0H18C24 14 13 26 19 40S26 66 17 78 21 94 19 100H0Z" fill="#e4c17a"/>
+<rect x="50" width="50" height="100" fill="#0369a1"/>
+<path d="M50 0H96C99 14 92 26 95 40S99 66 93 78 97 94 95 100H50Z" fill="#0284c7"/>
+<path d="M50 0H91C94 14 87 26 90 40S94 66 88 78 92 94 90 100H50Z" fill="#22d3ee"/>
+<path d="M50 0H87.5C90.5 14 83.5 26 86.5 40S90.5 66 84.5 78 88.5 94 86.5 100H50Z" fill="#5eead4"/>
+<path d="M50 0H84.5C87.5 14 80.5 26 83.5 40S87.5 66 81.5 78 85.5 94 83.5 100H50Z" fill="#cca35e" stroke="#f0fdfa" stroke-width="3" vector-effect="non-scaling-stroke"/>
+</svg>
+<main>
+<h1>Road Rager</h1>
+<p class="lead">Electric or gas. One coast road. Shunt your rivals, beat the boss and reach the line by sunset.</p>
+<a class="play" href="/play-rager">Play free</a>
+<p class="small">Runs in your browser. No sign-up.</p>
+<picture><source srcset="still.jpg" media="(prefers-reduced-motion:reduce)"><img class="shot" src="drive.webp" width="405" height="720" alt="A steel electric truck races along a coast road, knocks out the boss and crosses the finish line at sunset"></picture>
+<div class="check"></div>
+<div class="teams">
+<div class="ev"><h2>Electric</h2><p>Instant pull. Brake to charge the battery.</p></div>
+<div class="gas"><h2>Gas</h2><p>More top speed. Tuck in behind cars for a boost.</p></div>
+</div>
+<h3>How to drive</h3>
+<p>Drag to steer, speed up and brake. Double-tap for nitro. With a keyboard, use the arrow keys and Space.</p>
+<h3>On iPhone or iPad</h3>
+<p>Open the game in Safari, tap Share, then Add to Home Screen.</p>
+</main>
+</body>
+</html>

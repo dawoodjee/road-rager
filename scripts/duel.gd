@@ -16,7 +16,7 @@ const NetLan := preload("res://scripts/net_lan.gd")
 const NetRelay := preload("res://scripts/net_relay.gd")
 const LobbyUI := preload("res://scripts/lobby_ui.gd")
 
-const SITE := "example.com/rager" # the one place the web address lives
+const SITE := "example.com/play-rager" # the playable web game. The landing page is /rager on the same host.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
 const PROTOCOL := 1
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.
@@ -87,6 +87,13 @@ func relay_url() -> String:
 		return env
 	return "wss://" + SITE + "/relay" if ONLINE_READY else ""
 
+# Browsers cannot look for games on the Wi-Fi, so there only the relay works.
+func has_wifi() -> bool:
+	return not (OS.has_feature("web") or OS.get_environment("RR_NO_WIFI") != "")
+
+func available() -> bool:
+	return has_wifi() or relay_url() != ""
+
 func car_index() -> int:
 	return 0 if m.car_id == "volt_hatch" else 1
 
@@ -98,8 +105,12 @@ static func nick(id: int, car: int) -> String:
 func open_lobby() -> void:
 	leave()
 	m.state = m.State.LOBBY
-	if relay_url() == "":
+	if not available():
+		m.state = m.State.TITLE
+	elif relay_url() == "":
 		_open_wifi()
+	elif not has_wifi():
+		phase = Phase.ONLINE
 	else:
 		phase = Phase.CHOOSE
 

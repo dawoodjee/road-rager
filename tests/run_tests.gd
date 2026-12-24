@@ -197,6 +197,18 @@ func test_rules() -> void:
 	ok(m._golden() == 1.0, "and finish at sunset")
 	done(m)
 
+	# In a browser there is no Wi-Fi search, so 2P hides until the relay is there
+	OS.set_environment("RR_NO_WIFI", "1")
+	m = game()
+	m.duel.open_lobby()
+	ok(not m.duel.available() and m.state == m.State.TITLE, "browser without a relay stays on the title")
+	OS.set_environment("RR_RELAY", "ws://127.0.0.1:9")
+	m.duel.open_lobby()
+	ok(m.state == m.State.LOBBY and m.duel.phase == m.duel.Phase.ONLINE, "browser with a relay goes straight to online")
+	OS.unset_environment("RR_RELAY")
+	OS.unset_environment("RR_NO_WIFI")
+	done(m)
+
 	# App switching, from every state
 	m = game()
 	touch(m, true, Vector2(200, 700))

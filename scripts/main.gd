@@ -2653,8 +2653,10 @@ func _draw_title_overlay(pal: Dictionary) -> void:
 	_draw_button("style_toggle", Rect2(58.0, row_y, 202.0, 48.0), theme_lbl, Color("#1e293b"), Color.WHITE, Color("#475569"), 16)
 	_draw_button("sound_toggle", Rect2(280.0, row_y, 202.0, 48.0), "AUDIO ON" if sfx.enabled else "MUTED", Color("#1e293b"), Color("#4ade80") if sfx.enabled else Color("#94a3b8"), Color("#475569"), 16)
 
-	_draw_button("vs_open", Rect2(346.0, row_y + 66.0, 136.0, 76.0), "2P", Color("#1d4ed8"), Color.WHITE, Color("#93c5fd"), 28)
-	_draw_button("start", Rect2(58.0, row_y + 66.0, 274.0, 76.0), "RACE", Color("#16a34a"), Color.WHITE, Color("#86efac"), 28)
+	var two_up: bool = duel.available()
+	if two_up:
+		_draw_button("vs_open", Rect2(346.0, row_y + 66.0, 136.0, 76.0), "2P", Color("#1d4ed8"), Color.WHITE, Color("#93c5fd"), 28)
+	_draw_button("start", Rect2(58.0, row_y + 66.0, 274.0 if two_up else 424.0, 76.0), "RACE", Color("#16a34a"), Color.WHITE, Color("#86efac"), 28)
 
 	for i in 3:
 		_draw_star(W * 0.5 + float(i - 1) * 30.0, panel.end.y - 56.0, 11.0, i < int(save.data["best_stars"]))
