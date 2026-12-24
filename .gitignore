@@ -14,3 +14,7 @@ builds/
 .idea/
 __pycache__/
 *.pyc
+
+# Signing keys: never commit
+keys/
+*.keystore
