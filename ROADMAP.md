@@ -7,15 +7,17 @@ Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole pla
 | Version | Name | What a player gets | Where it runs |
 |---|---|---|---|
 | 0.1 | Unbreakable | Today's game, solid on any screen, with 3 stars to chase | phone, Mac |
-| 0.2 | Head to head | Race a friend on the same Wi-Fi or over the internet | phone, Mac |
+| 0.2 | Head to head | 12 stages with a boss each, and races against a friend on the same Wi-Fi or over the internet | phone, Mac, web |
 | 0.3 | Billboards | In-world ads, Bluetooth races, and a link anyone can open | phone, web |
 | 0.4 | Garage | 8 cars that feel different and are hard to earn | phone, web |
-| 0.5 | Road trip | 4 places, 4 bosses | phone, web |
+| 0.5 | Boss rush | Every boss has its own trick, stages have surprises and small missions | phone, web |
 | 0.6 | Alive | Traffic with character, weather, better sound and art | phone, web |
 | 0.7 | One more go | Endless run, daily run, missions | phone, web, Play closed test |
 | 0.8 | EV vs Gas | Online scores, the team war, challenge links | All |
-| 0.9 | Workshop | Players make roads and paint jobs | All |
+| 0.9 | Big world | 4 places to drive through, and players make their own roads | All |
 | 1.0 | Launch | Play Store release, polished web app | All, iOS if licensed |
+
+**Gameplay first:** stages come early, in 0.2. Bigger world-building waits until the driving and fighting are great.
 
 ## Version numbers
 
@@ -45,6 +47,8 @@ Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole pla
 - **Tests:** save corruption, damage rules, layout at 7 screen sizes, app switching, lag spikes, random-input soak runs, same seed gives same race.
 
 ### 0.2 Head to head
+- **12 stages** on a coast road map, 37 to 93 seconds each, with their own look, traffic and boss. One star opens the next. (built, 0.2.3)
+- **Solid cars, a nitro button under the thumb, and exception handling** that repairs a race instead of crashing. (built, 0.2.3)
 - Two players, same road, same traffic, live. You see each other's real car and can shunt it.
 - **Same Wi-Fi:** one phone hosts, the other sees it and taps to join. No server and no internet.
 - **Internet:** one player gets a 4-letter room code, the other types it. This needs a small relay program on a server.
@@ -65,10 +69,11 @@ Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole pla
 - Coins and skill goals, with progress shown on each car.
 - **Tests:** every car can be earned and can finish the coast. No car wins far more often than the rest. Old saves upgrade without losing anything.
 
-### 0.5 Road trip
-- Coast, Pine Valley, Desert Bridge, Night City. One boss with its own trick in each.
-- Checkpoints, so later stages are reachable.
-- **Tests:** a bot clears each stage inside a target win rate, and difficulty rises stage by stage. Every boss can be beaten by both teams.
+### 0.5 Boss rush
+- Every boss gets its own trick: one drops oil, one hides behind trucks, one brings friends, one rams from behind.
+- Stage surprises: a road that narrows, a convoy, a stretch with no charging.
+- 3 small missions at a time, such as "win without nitro".
+- **Tests:** a bot clears each stage inside a target win rate, and difficulty rises stage by stage. Every boss can be beaten by both teams. Every mission can be done.
 
 ### 0.6 Alive
 - Ambulances, police and tow trucks join the road. More cars with a personality, like the Hothead.
@@ -76,16 +81,17 @@ Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole pla
 - **Tests:** screenshots compared against approved ones, 60 fps on the phone at the busiest moment, sound never clips.
 
 ### 0.7 One more go
-- Endless mode, a daily run that is the same for everyone, and 3 small missions at a time.
+- Endless mode, and a daily run that is the same for everyone.
 - Start the Play Store closed test here, because Google wants 12 testers for 14 days before a new personal account can release.
-- **Tests:** daily run is identical on phone and web, a one-hour endless run stays stable, missions survive changing the phone's clock.
+- **Tests:** daily run is identical on phone and web, a one-hour endless run stays stable, the daily run survives changing the phone's clock.
 
 ### 0.8 EV vs Gas
 - Our own server: scores, team war, daily seed, ad packs.
 - Challenge links: a friend races the same road against your time, shown as a gap on the progress bar and not as a ghost car.
 - **Tests:** no signal, slow signal, server down and duplicate sends never lose or double a score. Impossible scores are rejected. A challenge replays the same on every device, and expired or edited links fail politely.
 
-### 0.9 Workshop
+### 0.9 Big world
+- Coast, Pine Valley, Desert Bridge and Night City, each with its own stages.
 - Build a road or a paint job in the game and share it after review. This is the door for young talent, with small bounties.
 - **Tests:** every shared road can be finished, bad files cannot crash the game, nothing appears without approval.
 

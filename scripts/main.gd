@@ -10,6 +10,7 @@ const GameData := preload("res://scripts/game_data.gd")
 const SaveManager := preload("res://scripts/save_manager.gd")
 const SoundFX := preload("res://scripts/sound_fx.gd")
 const Soak = preload("res://scripts/soak.gd")
+const Guard := preload("res://scripts/guard.gd")
 const PixelFont := preload("res://scripts/pixel_font.gd")
 const Duel := preload("res://scripts/duel.gd")
 
@@ -51,6 +52,7 @@ var level_rules := {}
 var stage_len: float = GameData.STAGE_COAST_DISTANCE
 var boss_at := 0.8 # share of the road where the boss turns up
 var letters: PixelFont
+var guard: Guard
 var style_mode := "VECTOR" # "VECTOR" (DAY), "SYNTH" (NIGHT), "PIXEL" (RETRO)
 
 # Camera / Drone Long-View
@@ -159,6 +161,7 @@ func _ready() -> void:
 	get_tree().quit_on_go_back = false
 	var soaking := Soak.wanted()
 	save = SaveManager.new(Soak.SAVES) if soaking else SaveManager.new()
+	guard = Guard.new(Soak.SAVES if soaking else "user://")
 	car_id = str(save.data.get("selected_car", "volt_hatch"))
 	if not GameData.CARS.has(car_id) or not GameData.CARS[car_id]["starter"]:
 		car_id = "volt_hatch"
@@ -170,7 +173,8 @@ func _ready() -> void:
 	style_mode = GameData.LEVELS[level]["look"]
 
 	sfx = SoundFX.new()
-	sfx.enabled = bool(save.data.get("sound_enabled", true))
+	# Two crashes in a row: start quietly, in case sound is the cause on this device.
+	sfx.enabled = bool(save.data.get("sound_enabled", true)) and guard.bad_exits < 2
 	add_child(sfx)
 	duel = Duel.new(self)
 	if soaking:
@@ -504,6 +508,7 @@ func _pause() -> void:
 		state = State.PAUSED
 	else:
 		return
+	guard.mark(false)
 	_release_pointer()
 	duel.shed_traffic()
 	sfx.set_suspended(true)
@@ -535,6 +540,9 @@ func _go_home() -> void:
 
 func _notification(what: int) -> void:
 	match what:
+		NOTIFICATION_EXIT_TREE, NOTIFICATION_WM_CLOSE_REQUEST:
+			if guard != null:
+				guard.mark(false)
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 			if sfx != null:
 				_pause()
@@ -648,6 +656,12 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 	return false
 
 func _process(delta: float) -> void:
+	_tick_done = false
+	_tick(delta)
+	_check_health(delta)
+	queue_redraw()
+
+func _tick(delta: float) -> void:
 	duel.poll(delta)
 	var left := clampf(delta, 0.0, MAX_FRAME)
 	if slowmo_timer > 0.0 and state != State.PAUSED:
@@ -657,7 +671,110 @@ func _process(delta: float) -> void:
 		var dt := minf(left, MAX_STEP)
 		_step(dt)
 		left -= dt
-	queue_redraw()
+	_tick_done = true
+
+# ─── STAYING ALIVE ────────────────────────────────────────────────────────────
+
+const NUMBERS := {"player_x": 270.0, "player_y": 720.0, "player_vx": 0.0, "player_tilt": 0.0, "speed": 125.0, "energy": 60.0, "boost": 50.0,
+	"hearts": 3.0, "distance": 0.0, "world_zoom": 1.0, "shake": 0.0, "hitstop_timer": 0.0, "slowmo_timer": 0.0, "finish_roll": 0.0, "roll_dist": 0.0,
+	"dying_timer": 0.0, "dying_spin": 0.0, "dying_spin_vel": 0.0, "boss_intro_timer": 0.0, "countdown_timer": 0.0, "invuln_timer": 0.0, "scrape_timer": 0.0,
+	"flat_tire_timer": 0.0, "oil_slip_timer": 0.0, "scroll_offset": 0.0, "coast_phase": 0.0, "wave_time": 0.0, "run_time": 0.0, "result_time": 0.0,
+	"spawn_timer": 1.0, "rear_spawn_timer": 1.0, "hazard_timer": 3.0, "pickup_timer": 3.0, "view_pickup_timer": 4.0, "drag_throttle": 0.3,
+	"stage_len": 7500.0, "boss_at": 0.8, "long_view_timer": 0.0, "damage_flash": 0.0, "next_emergency_dist": 1400.0, "last_pickup_dist": 0.0}
+
+var _tick_done := true
+var _errors_seen := 0
+var _strikes := 0
+var _calm := 0.0 # seconds since the last problem
+var _state_seen := -1
+var _state_age := 0.0
+var repairs := 0
+
+# Runs after every frame. Costs almost nothing while all is well.
+func _check_health(delta: float) -> void:
+	_calm += minf(delta, MAX_FRAME)
+	if _calm > 5.0:
+		_strikes = 0
+	if state != _state_seen:
+		_state_seen = state
+		_state_age = 0.0
+	_state_age += minf(delta, MAX_FRAME)
+	guard.mark(state == State.PLAYING or state == State.DYING or state == State.BOSS_INTRO or state == State.COUNTDOWN)
+
+	var why := ""
+	var errors := guard.errors()
+	if errors > _errors_seen or not _tick_done:
+		_errors_seen = errors
+		why = "an error"
+	elif not is_finite(player_x + player_y + player_vx + player_tilt + speed + energy + boost + hearts + distance + world_zoom + hitstop_timer + slowmo_timer + run_time + stage_len):
+		why = "a broken number"
+	elif _state_age > 15.0 and (state == State.DYING or state == State.BOSS_INTRO or state == State.COUNTDOWN or (state == State.WIN and finish_roll > 0.0)):
+		why = "a stuck screen"
+	if why == "":
+		return
+	_calm = 0.0
+	_strikes += 1
+	repairs += 1
+	if _strikes == 1:
+		guard.write("repaired after %s, state %d, %d m" % [why, state, int(distance) if is_finite(distance) else -1])
+	guard.flush()
+	_repair()
+	_errors_seen = guard.errors()
+
+# First mend, then sweep the road clean, then go back to the title. Saves are never touched by this.
+func _repair() -> void:
+	for id: String in NUMBERS:
+		var v: float = get(id)
+		if not is_finite(v) or absf(v) > 1e7:
+			set(id, NUMBERS[id])
+	if not GameData.CARS.has(car_id):
+		car_id = "volt_hatch"
+	level = clampi(level, 0, GameData.LEVELS.size() - 1)
+	if not GameData.STYLES.has(style_mode):
+		style_mode = GameData.LEVELS[level]["look"]
+	if stage_len < 500.0:
+		stage_len = GameData.STAGE_COAST_DISTANCE
+	save.mend()
+	tap_buttons.clear()
+	_release_pointer()
+	if _state_age > 15.0:
+		hitstop_timer = 0.0
+		countdown_timer = minf(countdown_timer, 0.5)
+		boss_intro_timer = minf(boss_intro_timer, 0.1)
+		dying_timer = minf(dying_timer, 0.1)
+		finish_roll = minf(finish_roll, 0.1)
+
+	var road: Array = [traffic, hazards, pickups, emergency_scenes, sparks, smoke_puffs, skid_marks, popups]
+	for group: Array in road:
+		for i in range(group.size() - 1, -1, -1):
+			if _strikes >= 3 or not _whole(group[i]):
+				group.remove_at(i)
+	for tc in traffic:
+		if not tc.has_all(CAR_KEYS):
+			traffic.clear()
+			break
+	if bool(boss.get("active", false)) and (_strikes >= 3 or not _whole(boss) or not boss.has_all(BOSS_KEYS)):
+		boss = {"active": false}
+	if _strikes >= 3:
+		_seed_roadside()
+		if duel.versus or duel.link != null:
+			duel.leave()
+	if _strikes >= 8 and state != State.TITLE:
+		guard.write("gave up on this race and went home")
+		_strikes = 3
+		_go_home()
+
+const CAR_KEYS: Array[String] = ["x", "y", "target_x", "vx", "spin", "spin_vel", "w", "h", "hp", "max_hp", "spd", "shape", "color", "roof", "team", "wrecked", "shunted_timer", "hit_cd", "fsd", "telegraph", "can_shift", "shifted", "shift_dir", "near_missed", "roasted", "brake_flash"]
+const BOSS_KEYS: Array[String] = ["x", "y", "vx", "w", "h", "hp", "max_hp", "is_ev", "fsd", "attack_cd", "telegraph", "lunge_dir", "lunge_timer", "stun_timer", "hit_cd", "spin"]
+
+# A thing on the road needs a place, and no broken numbers.
+func _whole(thing: Variant) -> bool:
+	if typeof(thing) != TYPE_DICTIONARY or not thing.has("y"):
+		return false
+	for k in thing:
+		if typeof(thing[k]) == TYPE_FLOAT and not is_finite(thing[k]):
+			return false
+	return true
 
 func _step(delta: float) -> void:
 	_update_layout_metrics()

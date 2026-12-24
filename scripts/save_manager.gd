@@ -129,6 +129,13 @@ func load_all() -> void:
 				sync_queue.append(ev)
 		sync_queue = sync_queue.slice(-MAX_QUEUE)
 
+# Puts back anything missing or of the wrong kind, and keeps the rest.
+func mend() -> void:
+	for k in DEFAULTS:
+		data[k] = coerce(data.get(k), DEFAULTS[k])
+	if data["device_id"] == "":
+		data["device_id"] = _make_uuid()
+
 # ─── SAVE ─────────────────────────────────────────────────────────────────────
 
 func _write_safely(path: String, text: String) -> bool:

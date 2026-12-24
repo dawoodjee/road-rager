@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs every suite in parallel, each with its own throw-away home folder so real saves are never touched.
-# Any engine or script error in the output counts as a failure.
+# Any engine or script error in the output counts as a failure, except in "break", which causes them on purpose.
 cd "$(dirname "$0")/.." || exit 1
 OUT=$(mktemp -d)
 mkdir -p "$OUT/import" && HOME="$OUT/import" godot --headless --path . --import >/dev/null 2>&1
@@ -13,13 +13,13 @@ run() {
   HOME="$OUT/home-$1-$2" SUITE=$1 SHARD=$2 godot --headless --path . -s tests/run_tests.gd >"$log" 2>&1
   echo "exit $?" >>"$log"
 }
-for job in "save 0" "rules 0" "layout 0" "abuse 0" "abuse 1" "abuse 2" "bot 0" "bot 1" "human 0" "human 1" "duel 0" "duel 1" "duel 2" "duel 3" "junk 0" "junk 1" "wire 0" "balance 0" "sound 0" "memory 0" "memory 1" "solid 0" "solid 1" "levels 0" "levels 1" "levels 2" "levels 3" "levels 4"; do run $job & done
+for job in "save 0" "rules 0" "layout 0" "abuse 0" "abuse 1" "abuse 2" "bot 0" "bot 1" "human 0" "human 1" "duel 0" "duel 1" "duel 2" "duel 3" "junk 0" "junk 1" "wire 0" "balance 0" "sound 0" "memory 0" "memory 1" "solid 0" "solid 1" "levels 0" "levels 1" "levels 2" "levels 3" "levels 4" "break 0"; do run $job & done
 (python3 tests/relay_test.py >"$OUT/relay-0.log" 2>&1; echo "exit $?" >>"$OUT/relay-0.log") &
 wait
 bad=0
 for log in "$OUT"/*.log; do
   grep -hE "^(RESULT|BOT|FAIL)" "$log"
-  if ! grep -q "^exit 0" "$log" || ! grep -q "^RESULT" "$log" || grep -qE "ERROR:" "$log"; then
+  if ! grep -q "^exit 0" "$log" || ! grep -q "^RESULT" "$log" || { [[ $log != *break* ]] && grep -qE "ERROR:" "$log"; }; then
     bad=1; echo "BROKEN $(basename "$log")"; grep -hE -A4 "ERROR:" "$log" | head -12
   fi
 done

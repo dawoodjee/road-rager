@@ -1,6 +1,6 @@
 extends SceneTree
 # Usage: tests/run_all.sh   (or: SUITE=rules godot --headless --path . -s tests/run_tests.gd)
-# Suites: save, rules, layout, abuse, bot, human, duel, junk, wire, balance, sound, memory, solid, levels. SHARD picks the seeds or the car.
+# Suites: save, rules, layout, abuse, bot, human, duel, junk, wire, balance, sound, memory, solid, levels, break. SHARD picks the seeds or the car.
 
 const Main := preload("res://scenes/Main.tscn")
 const SaveManager := preload("res://scripts/save_manager.gd")
@@ -32,6 +32,7 @@ func _initialize() -> void:
 		"memory": await test_memory()
 		"solid": test_solid()
 		"levels": test_levels()
+		"break": await test_break()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -1067,3 +1068,92 @@ func test_levels() -> void:
 	touch(m, true, Vector2(480, 700) + o, 0)
 	ok(m._nitro_center().x < 270.0, "and from a right thumb")
 	done(m)
+
+# Breaks the running game on purpose, one way at a time. After each it must be playable again within 3 seconds.
+func test_break() -> void:
+	var dir := "user://"
+	var ways := {
+		"empty car": func(m): m.traffic.append({}),
+		"half a car": func(m): m.traffic.append({"x": 200.0, "y": 300.0}),
+		"car nowhere": func(m): car_at(m, 200.0, NAN, 100.0),
+		"car that is null": func(m): m.traffic.append(null),
+		"car with text for speed": func(m): car_at(m, 200.0, 300.0, 100.0)["spd"] = "fast",
+		"half a boss": func(m): m.boss = {"active": true},
+		"boss nowhere": func(m): m._spawn_stage_boss(); m.boss["x"] = INF,
+		"empty hazard": func(m): m.hazards.append({}),
+		"half a pickup": func(m): m.pickups.append({"y": 100.0}),
+		"empty sparks": func(m): m.sparks.append({}); m.smoke_puffs.append({"y": 1.0}); m.popups.append({"y": 5.0}),
+		"half an ambulance": func(m): m.emergency_scenes.append({"y": 10.0}),
+		"broken palm": func(m): m.roadside_items.append({"kind": 7}),
+		"player nowhere": func(m): m.player_x = NAN,
+		"endless speed": func(m): m.speed = INF,
+		"endless distance": func(m): m.distance = NAN,
+		"endless freeze": func(m): m.hitstop_timer = INF,
+		"endless boss card": func(m): m.boss_intro_timer = INF; m.state = m.State.BOSS_INTRO,
+		"slow boss card": func(m): m.boss_intro_timer = 9999.0; m.state = m.State.BOSS_INTRO,
+		"slow countdown": func(m): m._pause(); m._resume(); m.countdown_timer = 5000.0,
+		"slow wreck": func(m): m._take_damage(9.0); m.dying_timer = 5000.0,
+		"no such car": func(m): m.car_id = "nope",
+		"no such look": func(m): m.style_mode = "nope",
+		"no such level": func(m): m.level = 400,
+		"empty save": func(m): m.save.data = {},
+		"junk save": func(m): m.save.data = {"levels": 7, "coins": "x", "level": null},
+		"no road": func(m): m.stage_len = 0.0,
+		"junk friend": func(m): m.duel.versus = true; m.duel.rival = {"x": 1},
+		"zoom gone": func(m): m.world_zoom = NAN,
+	}
+	for name: String in ways:
+		var m := game(4)
+		steps(m, 2.0)
+		var cars: int = m.save.data["coins"]
+		ways[name].call(m)
+		var playing := false
+		for i in 60 * 22:
+			m._process(DT)
+			if i % 20 == 0:
+				m.queue_redraw()
+				await process_frame
+		if m.state != m.State.PLAYING and m.state != m.State.DYING:
+			m._go_home()
+			m.queue_redraw()
+			await process_frame
+			await process_frame
+			ok(m.tap_buttons.has("start"), "%s: the title still works" % name)
+			m._start_run(5)
+		m.hearts = 5.0
+		m.energy = 90.0
+		m.state = m.State.PLAYING if m.state == m.State.DYING else m.state
+		var from: float = m.distance
+		var errors: int = m.guard.errors()
+		var fixed: int = m.repairs
+		steps(m, 1.0)
+		m.queue_redraw()
+		await process_frame
+		await process_frame
+		playing = m.distance > from + 15.0
+		ok(playing, "%s: the race goes on (state %d, %.0f m)" % [name, m.state, m.distance - from])
+		ok(m.guard.errors() == errors and m.repairs == fixed, "%s: no more errors after the repair" % name)
+		ok(int(m.save.data["coins"]) >= mini(cars, 0) and typeof(m.save.data["levels"]) == TYPE_STRING, "%s: save is whole" % name)
+		done(m)
+	ok(FileAccess.file_exists(dir + "errors.log"), "the log was written")
+	ok(FileAccess.get_file_as_string(dir + "errors.log").split("\n").size() <= 62, "the log stays small")
+
+	# A crash mid-race is noticed next time. A normal exit is not.
+	var Guard: GDScript = load("res://scripts/guard.gd")
+	for f in ["racing.txt"]:
+		if FileAccess.file_exists(dir + f):
+			DirAccess.remove_absolute(dir + f)
+	var g: Variant = Guard.new(dir)
+	g.mark(true)
+	g = Guard.new(dir)
+	ok(g.bad_exits == 1, "one crash is noticed")
+	g.mark(true)
+	var m := Main.instantiate()
+	root.add_child(m)
+	ok(m.guard.bad_exits == 2 and not m.sfx.enabled, "after two crashes in a row it starts without sound")
+	ok(bool(m.save.data["sound_enabled"]), "and the sound setting is kept")
+	m._start_run(3)
+	steps(m, 0.5)
+	m._pause()
+	done(m)
+	ok(Guard.new(dir).bad_exits == 0, "a normal exit clears it")

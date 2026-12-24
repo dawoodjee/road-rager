@@ -104,7 +104,7 @@ func _play(delta: float) -> void:
 		4:
 			_drag(thumb + Vector2(r.randf_range(-160.0, 160.0), r.randf_range(-120.0, 120.0)))
 		5:
-			if r.randf() < 0.15:
+			if r.randf() < 0.08:
 				pauses += 1
 				m._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 				down = false
@@ -119,9 +119,11 @@ func _press_something(delta: float) -> void:
 	if ids.is_empty():
 		return
 	var id: String = str(ids[r.randi_range(0, ids.size() - 1)])
-	for go: String in ["retry", "next", "start", "resume"]:
+	for go: String in ["retry", "next", "start"]:
 		if m.tap_buttons.has(go) and r.randf() < 0.45:
 			id = go
+	if m.tap_buttons.has("resume") and r.randf() < 0.85: # most races should reach the boss and the finish
+		id = "resume"
 	if m.state == m.State.LOBBY and r.randf() < 0.3 and m.tap_buttons.has("menu"):
 		id = "menu"
 	var at: Vector2 = (m.tap_buttons[id] as Rect2).get_center() + Vector2(m._ox(), 0.0)
