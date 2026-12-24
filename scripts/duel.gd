@@ -16,7 +16,7 @@ const NetLan := preload("res://scripts/net_lan.gd")
 const NetRelay := preload("res://scripts/net_relay.gd")
 const LobbyUI := preload("res://scripts/lobby_ui.gd")
 
-const SITE := "example.com/games/play-rager" # the playable web game. The landing page sits beside it, at ../rager.
+const SITE := "example.com/games/rager/play" # the playable web game. The landing page is one step up, at /games/rager.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
 const PROTOCOL := 1
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.

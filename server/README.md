@@ -6,7 +6,7 @@
 - On a server: run it as a service on `127.0.0.1:47620` and let nginx add `wss://`:
 
 ```nginx
-location /games/play-rager/relay {
+location /games/rager/play/relay {
     proxy_pass http://127.0.0.1:47620;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
@@ -21,14 +21,14 @@ Limits: 500 waiting codes, 1200 connections, 150 packets a second per player, 2 
 
 ## The web pages
 
-`web/landing/` is the landing page. The playable game is whatever Godot exports to `builds/web/`. Copy them to the server as `/var/www/games/rager/` and `/var/www/games/play-rager/`. They find each other by relative links, so they must stay side by side, then:
+`web/landing/` is the landing page. The playable game is whatever Godot exports to `builds/web/`. Copy them to the server as `/var/www/games/rager/` and `/var/www/games/rager/play/`. The landing page links to `play/`, so the game must stay inside it, then:
 
 ```nginx
 # The slash matters: without it the pages cannot find their own files.
 location = /games/rager { return 301 /games/rager/; }
-location = /games/play-rager { return 301 /games/play-rager/; }
+location = /games/rager/play { return 301 /games/rager/play/; }
 location /games/rager/ { alias /var/www/games/rager/; }
-location /games/play-rager/ { alias /var/www/games/play-rager/; add_header Cache-Control "no-cache"; }
+location /games/rager/play/ { alias /var/www/games/rager/play/; add_header Cache-Control "no-cache"; }
 ```
 
 Turn on gzip for `application/wasm`: it cuts the first load from about 34 MB to 11 MB.
