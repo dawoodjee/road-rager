@@ -817,10 +817,7 @@ func draw_rival() -> void:
 			m.draw_line(Vector2(x + side, y + 30.0), Vector2(x + side, y + 72.0), col, 4.0)
 	var body: Color = RIVAL_COLORS[rival_car]
 	m._draw_car_shape(x, y, m.PLAYER_W, m.PLAYER_H, body.darkened(0.45) if wrecked else body, Color("#0f172a") if ev else Color("#f8fafc"), tilt, true, ev, "cyber" if ev else "muscle", false, m._is_dark(), bool(rival["brake"]), bool(rival["boost"]))
-	for i in 5:
-		var fill := clampf(float(rival["hearts"]) - float(i), 0.0, 1.0)
-		m.draw_rect(Rect2(x - 22.0 + float(i) * 9.0, y - 48.0, 7.0, 4.0), Color(0.18, 0.22, 0.28, 0.8))
-		m.draw_rect(Rect2(x - 22.0 + float(i) * 9.0, y - 48.0, 7.0 * fill, 4.0), Color("#ef4444"))
+	m._draw_life(x, y - 40.0, float(rival["hearts"]), 5)
 
 func draw_progress(bx: float, top: float, bot: float) -> void:
 	if not versus or rival.is_empty():

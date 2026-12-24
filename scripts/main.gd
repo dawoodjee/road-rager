@@ -2499,13 +2499,18 @@ func _draw_boss() -> void:
 	var acc := Color("#22d3ee") if b_ev else Color("#f59e0b")
 	_draw_car_shape(bx, by, bw, bh, body, acc, float(boss["spin"]), true, b_ev, "cyber" if b_ev else "muscle", false, true, float(boss["stun_timer"]) > 0.0, true)
 
-	var bhp := float(boss["hp"])
-	for h_i in int(boss["max_hp"]):
-		var hx := bx - 26.0 + float(h_i) * 11.0
-		var fill := clampf(bhp - float(h_i), 0.0, 1.0)
-		draw_rect(Rect2(hx, by - bh * 0.5 - 12.0, 9.0, 4.5), Color(0.18, 0.22, 0.28, 0.8))
-		if fill > 0.0:
-			draw_rect(Rect2(hx, by - bh * 0.5 - 12.0, 9.0 * fill, 4.5), Color("#ef4444"))
+	_draw_life(bx, by - bh * 0.5 - 10.0, float(boss["hp"]), int(boss["max_hp"]))
+
+# Life over a car: upright bars that drain from the top down, like the hearts in the top bar.
+func _draw_life(cx: float, bottom: float, life: float, count: int) -> void:
+	var left := cx - float(count) * 5.0
+	for i in count:
+		var tube := Rect2(left + float(i) * 10.0, bottom - 17.0, 9.0, 17.0)
+		draw_rect(tube, INK)
+		var full := 13.0 * clampf(life - float(i), 0.0, 1.0)
+		draw_rect(Rect2(tube.position.x + 2.0, tube.position.y + 2.0, 5.0, 13.0), INK_SOFT)
+		if full > 0.0:
+			draw_rect(Rect2(tube.position.x + 2.0, tube.position.y + 15.0 - full, 5.0, full), CORAL)
 
 func _draw_player() -> void:
 	var car := _current_car()
