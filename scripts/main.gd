@@ -17,6 +17,7 @@ const Duel := preload("res://scripts/duel.gd")
 const Audience := preload("res://scripts/audience.gd")
 const Updates := preload("res://scripts/updates.gd")
 const Robots := preload("res://scripts/robots.gd")
+const Guests := preload("res://scripts/guests.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 
 const W := 540.0
@@ -59,6 +60,7 @@ var duel # the other player, see duel.gd
 var scenery # what stands beside the road, see scenery.gd
 var verge_cd := 0.0 # since the last thing you drove into beside the road
 var _was_off := false
+var guests # rare visitors, see guests.gd
 var robots # robots, weapons and traps, see robots.gd
 
 var car_id := "volt_hatch"
@@ -213,6 +215,7 @@ func _ready() -> void:
 	_use_volumes()
 	duel = Duel.new(self)
 	robots = Robots.new(self)
+	guests = Guests.new(self)
 	scenery = Scenery.new(self)
 	if soaking:
 		add_child(Soak.new(self))
@@ -469,6 +472,7 @@ func _next_leg() -> void:
 	energy = minf(100.0, energy + maxf(0.0, 24.0 - 4.0 * float(leg)))
 	score += 500 * leg
 	robots.plan_ahead()
+	guests.plan_ahead()
 	_enter_road()
 
 # A road with "lands" passes through several of them.
@@ -580,6 +584,7 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	service_count = 0
 	next_service_dist = rng.randf_range(700.0, 1100.0)
 	robots.start()
+	guests.start()
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
@@ -1214,6 +1219,7 @@ func _step(delta: float) -> void:
 	_update_spawners(delta)
 	_update_entities(delta, px_per_sec)
 	robots.step(delta, px_per_sec * delta)
+	guests.step(delta, px_per_sec * delta)
 	if duel.versus:
 		duel.step(delta)
 	_update_boss(delta)
@@ -1335,6 +1341,7 @@ func _process_dying(delta: float) -> void:
 		for item in group:
 			item["y"] = float(item["y"]) + px_per_sec * dt
 	robots.coast(dt, px_per_sec * dt)
+	guests.coast(dt, px_per_sec * dt)
 	_update_fx(delta, px_per_sec)
 
 	if duel.versus:
@@ -1401,6 +1408,7 @@ func _roll_over_line(delta: float) -> void:
 		for item in group:
 			item["y"] = float(item["y"]) + px * delta
 	robots.coast(delta, px * delta)
+	guests.coast(delta, px * delta)
 	if fx_rng.randf() < 0.5:
 		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
 		_emit_sparks(fx_rng.randf_range(ROAD_LEFT, ROAD_RIGHT), player_y - fx_rng.randf_range(60.0, 330.0), 4, cols[fx_rng.randi_range(0, 3)])
@@ -2668,6 +2676,7 @@ func _draw() -> void:
 	_draw_parts()
 	_off_bend()
 	robots.draw_ground()
+	guests.draw_ground()
 	_off_bend()
 	_draw_pickups()
 	_off_bend()
@@ -2682,6 +2691,7 @@ func _draw() -> void:
 		_draw_player()
 		_off_bend()
 		robots.draw_air()
+		guests.draw_air()
 		duel.draw_missiles()
 		_off_bend()
 	_draw_finish_banner()

@@ -42,6 +42,7 @@ func _initialize() -> void:
 		"bosses": test_bosses()
 		"missile": test_missile()
 		"verge": test_verge()
+		"guests": test_guests()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2091,5 +2092,80 @@ func test_verge() -> void:
 	var g := duelists(FakeLink.pair(4, 0.0, 0.0, 0.0))
 	both(g, 4.0, false)
 	ok(g[0].left_limit() > g[0].ROAD_LEFT, "two players stay on the road")
+	for m in g:
+		done(m)
+
+# Rare visitors: rare, helpful, never in the lessons or with a friend, and never in the way.
+func test_guests() -> void:
+	var seen := {}
+	var came := 0
+	for i in 200:
+		var m := game(i)
+		if i == 0:
+			for lv in 4:
+				m.level = lv
+				for k in 40:
+					m.guests.plan_ahead()
+					ok(m.guests.next == "" or k < 0, "no visitors in lesson %d" % (lv + 1)) if m.guests.next != "" else null
+		m.level = 5
+		m.guests.start()
+		if m.guests.next != "":
+			came += 1
+			seen[m.guests.next] = true
+		done(m)
+	ok(came > 40 and came < 100, "a visitor on some roads only (%d of 200)" % came)
+	ok(seen.size() == 3, "all three turn up")
+	for id: String in ["nyami", "bird", "time"]:
+		var m := game(7)
+		m.level = 5
+		steps(m, 3.0)
+		m.traffic.clear()
+		m.hazards.clear()
+		m.pickups.clear()
+		for i in 4:
+			m.hazards.append({"kind": "oil", "x": 200.0, "y": m.player_y - 300.0 - 120.0 * i, "r": 24.0, "seed": 0.0})
+		m._spawn_traffic_car(0.5, false)
+		var tc: Dictionary = m.traffic[-1]
+		var spared := false
+		if id == "bird":
+			tc["y"] = m.player_y - 300.0
+			tc["spd"] = m.speed
+			m._spawn_traffic_car(0.5, false)
+			if m.traffic.size() > 1:
+				m.traffic[-1].merge({"service": "ambulance", "x": 420.0, "target_x": 420.0, "y": m.player_y - 150.0, "spd": m.speed}, true)
+				spared = true
+		m.guests.arrive(id)
+		var hearts: float = m.hearts
+		var drops := 0
+		for i in 60 * 7:
+			m.invuln_timer = 9.0
+			m.spawn_timer = 99.0
+			m.rear_spawn_timer = 99.0
+			m.hazard_timer = 99.0
+			m.pickup_timer = 99.0
+			m.robots.plan.clear()
+			m.speed = 150.0 if id == "nyami" else m.speed
+			m._process(DT)
+			drops = maxi(drops, m.pickups.size())
+			m.queue_redraw()
+		ok(m.guests.who == "", "%s leaves again" % id)
+		ok(m.hearts >= hearts, "%s does no harm" % id)
+		if id == "nyami":
+			ok(m.hazards.is_empty(), "the wave clears the road")
+		if id == "bird":
+			ok(m.takedowns >= 1, "the bird strikes a car")
+			for one in m.traffic:
+				ok(not (one.get("service", "") == "ambulance" and one["wrecked"]), "but never an ambulance")
+			ok(spared, "the ambulance was there")
+		if id == "time":
+			ok(drops >= 1, "the traveller leaves something")
+		ok(m.guests.trail.size() <= 80 and m.repairs == 0, "%s breaks nothing" % id)
+		m.guests.t = NAN
+		steps(m, 0.1)
+		ok(is_finite(m.guests.t), "%s: strange numbers are cleaned up" % id)
+		done(m)
+	var g := duelists(FakeLink.pair(4, 0.0, 0.0, 0.0))
+	both(g, 4.0, false)
+	ok(g[0].guests.next == "" and g[1].guests.next == "", "no visitors with a friend")
 	for m in g:
 		done(m)
