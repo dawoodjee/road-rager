@@ -2700,7 +2700,6 @@ func _draw() -> void:
 	_draw_damage_vignette()
 	_draw_telegraphs()
 	if racing:
-		_draw_progress_bar(pal)
 		_draw_top_bar_hud()
 		_draw_nitro()
 		if state == State.PLAYING:
@@ -3711,24 +3710,21 @@ func _draw_takedown_banner() -> void:
 	_say(Vector2(60.0, _hud_h() + 52.0), takedown_banner_text, HORIZONTAL_ALIGNMENT_CENTER, W - 120.0, 34, Color(SUN, a), true)
 	_say(Vector2(60.0, _hud_h() + 84.0), takedown_banner_sub, HORIZONTAL_ALIGNMENT_CENTER, W - 120.0, 20, Color(CREAM, a), true)
 
-func _draw_progress_bar(pal: Dictionary) -> void:
-	var vp := _vp()
-	var bx := 16.0
-	var top := _hud_h() + 34.0
-	var bot := vp.y - 100.0
-	var bar_h := bot - top
-	draw_rect(Rect2(bx - 4.0, top, 8.0, bar_h), Color(0.06, 0.09, 0.14, 0.72))
-	draw_rect(Rect2(bx - 4.0, top, 8.0, bar_h), pal["hud_border"], false, 1.5)
-	var boss_y := lerpf(bot, top + 14.0, boss_at)
+# How far along the road you are: a strip under the score, the same size as the ones on the left.
+func _draw_road_strip(box: Rect2) -> void:
+	_pixel_box(box, INK.darkened(0.35), CREAM, 3.0)
+	var from := box.position.x + 6.0
+	var to := box.end.x - 6.0
+	var y := box.position.y + 6.0
+	for i in 4: # the flag at the end
+		draw_rect(Rect2(to - 8.0 + float(i % 2) * 4.0, y + float(i >> 1) * 5.0, 4.0, 5.0), CREAM if i == 0 or i == 3 else INK_SOFT)
+	to -= 10.0
+	var here := lerpf(from, to, clampf(leg_share(distance), 0.0, 1.0))
+	draw_rect(Rect2(from, y + 3.0, maxf(1.0, here - from), 4.0), MIST)
 	if not duel.versus:
-		draw_line(Vector2(bx - 6.0, boss_y), Vector2(bx + 6.0, boss_y), Color("#ef4444"), 2.0)
-
-	draw_rect(Rect2(bx - 4.0, top, 4.0, 5.0), Color.WHITE)
-	draw_rect(Rect2(bx, top + 5.0, 4.0, 5.0), Color.WHITE)
-	var prog := clampf(leg_share(distance), 0.0, 1.0)
-	var py := lerpf(bot, top + 14.0, prog)
-	draw_rect(Rect2(bx - 3.8, py - 6.0, 7.6, 12.0), _current_car()["accent_color"] if _is_ev() else _current_car()["body_color"])
-	duel.draw_progress(bx, top, bot)
+		draw_rect(Rect2(lerpf(from, to, boss_at) - 1.5, y, 3.0, 10.0), CORAL)
+	duel.draw_progress(from, to, y)
+	draw_rect(Rect2(here - 3.0, y, 6.0, 10.0), _current_car()["accent_color"] if _is_ev() else SUN)
 
 # The part of a shape left of a line. Points on the line are kept once, so the result can always be filled.
 func _clip_poly_left(pts: PackedVector2Array, clip_x: float) -> PackedVector2Array:
@@ -3796,11 +3792,13 @@ func _draw_top_bar_hud() -> void:
 	if long_view_timer > 0.0:
 		draw_rect(Rect2(0.0, HUD_H - 4.0, W * clampf(long_view_timer / LONG_VIEW_DURATION, 0.0, 1.0), 4.0), Color("#38d6e8"))
 
-	_say(Vector2(292.0, 48.0), "%06d" % score, HORIZONTAL_ALIGNMENT_RIGHT, 184.0, 30, SUN)
+	# Right: score over the road, a mirror of the left
+	_say(Vector2(360.0, 32.0), "%06d" % score, HORIZONTAL_ALIGNMENT_CENTER, 136.0, 24, SUN)
+	_draw_road_strip(Rect2(360.0, 41.0, 136.0, 22.0))
 	if state == State.PLAYING or state == State.BOSS_INTRO:
 		tap_buttons["pause"] = Rect2(484.0, safe_top, 64.0, 76.0)
-		draw_rect(Rect2(501.0, 26.0, 7.0, 23.0), CREAM)
-		draw_rect(Rect2(514.0, 26.0, 7.0, 23.0), CREAM)
+		draw_rect(Rect2(504.0, 26.5, 7.0, 23.0), CREAM)
+		draw_rect(Rect2(517.0, 26.5, 7.0, 23.0), CREAM)
 	_set_ui_transform()
 
 # A small bolt for electric, a drop for gas.

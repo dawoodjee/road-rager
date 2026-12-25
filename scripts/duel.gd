@@ -972,16 +972,15 @@ func draw_rival() -> void:
 	m._draw_car_shape(x, y, m.PLAYER_W, m.PLAYER_H, body.darkened(0.45) if wrecked else body, Color("#0f172a") if ev else Color("#f8fafc"), tilt, true, ev, "cyber" if ev else "muscle", false, m._is_dark(), bool(rival["brake"]), bool(rival["boost"]))
 	m._draw_life(x, y - 40.0, float(rival["hearts"]), 5)
 
-func draw_progress(bx: float, top: float, bot: float) -> void:
+func draw_progress(from: float, to: float, top: float) -> void:
 	if not versus or rival.is_empty():
 		return
 	var at := rival_at()
-	var y := lerpf(bot, top + 14.0, clampf(m.leg_share(at), 0.0, 1.0))
-	m.draw_rect(Rect2(bx - 3.8, y - 6.0, 7.6, 12.0), RIVAL_COLORS[rival_car])
+	m.draw_rect(Rect2(lerpf(from, to, clampf(m.leg_share(at), 0.0, 1.0)) - 3.0, top, 6.0, 10.0), RIVAL_COLORS[rival_car])
 	var gap := int(at - m.distance)
 	if absi(gap) >= 60 and float(rival["finish"]) <= 0.0 and m.state != m.State.WIN and m.state != m.State.EMPTY: # off screen
 		var up := gap > 0
-		var tip := Vector2(W_MID, m._hud_h() + 72.0 if up else m._vp().y - 34.0)
+		var tip := Vector2(W_MID, m._hud_h() - m.safe_top + 72.0 if up else m._vp().y - m.safe_top - 34.0) # the bar draws below the cut-out
 		var d := -1.0 if up else 1.0
 		m.draw_colored_polygon(PackedVector2Array([tip + Vector2(-34.0, 9.0 * d), tip + Vector2(-46.0, -5.0 * d), tip + Vector2(-22.0, -5.0 * d)]), RIVAL_COLORS[rival_car])
 		m._say(tip + Vector2(-14.0, 6.0), "%d M" % absi(gap), HORIZONTAL_ALIGNMENT_LEFT, 130.0, 17, Color.WHITE, true)
