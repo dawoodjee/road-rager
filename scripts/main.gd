@@ -16,6 +16,7 @@ const Duel := preload("res://scripts/duel.gd")
 const Audience := preload("res://scripts/audience.gd")
 const Updates := preload("res://scripts/updates.gd")
 const Robots := preload("res://scripts/robots.gd")
+const Scenery := preload("res://scripts/scenery.gd")
 
 const W := 540.0
 const H := 960.0
@@ -48,6 +49,7 @@ var prev_play_state := State.PLAYING
 var save
 var sfx
 var duel # the other player, see duel.gd
+var scenery # what stands beside the road, see scenery.gd
 var robots # robots, weapons and traps, see robots.gd
 
 var car_id := "volt_hatch"
@@ -188,7 +190,7 @@ func _ready() -> void:
 	level = clampi(int(save.data["level"]), 0, GameData.LEVELS.size() - 1)
 	if not save.level_open(level):
 		level = 0
-	style_mode = GameData.LEVELS[level]["look"]
+	_show_title_look()
 
 	sfx = SoundFX.new()
 	# Two crashes in a row: start quietly, in case sound is the cause on this device.
@@ -197,6 +199,7 @@ func _ready() -> void:
 	_use_volumes()
 	duel = Duel.new(self)
 	robots = Robots.new(self)
+	scenery = Scenery.new(self)
 	if soaking:
 		add_child(Soak.new(self))
 	elif Audience.wanted():
@@ -250,7 +253,14 @@ func _set_ui_transform() -> void:
 	draw_set_transform(Vector2(_ox(), 0.0), 0.0, Vector2.ONE)
 
 func _is_dark() -> bool:
-	return style_mode == "SYNTH"
+	return bool(_style().get("lamp_glow", false))
+
+func _style() -> Dictionary:
+	return GameData.STYLES.get(style_mode, GameData.STYLES["VECTOR"])
+
+# Behind the menu there is always a real coast, also while you are still in the qualifier.
+func _show_title_look() -> void:
+	style_mode = "COCO" if level < GameData.QUALIFIERS else str(GameData.LEVELS[level]["look"])
 
 func _roll_prop_kind(idx := -1) -> String:
 	# Subtle, sparse, scenic streetlights ONLY in dark mode (~1 every 9-10 props!)
@@ -260,20 +270,11 @@ func _roll_prop_kind(idx := -1) -> String:
 			return "streetlight"
 		if idx < 0 and fx_rng.randf() < 0.8 / float(gap):
 			return "streetlight"
-	var roll := fx_rng.randf()
-	if roll < 0.45:
-		return "palm"
-	elif roll < 0.68:
-		return "bush"
-	elif roll < 0.84:
-		return "palm_small"
-	elif roll < 0.94:
-		return "rock"
-	return "umbrella"
+	return scenery.roll(_style())
 
 # Wider screens show more beach, so spread the scenery out and plant more of it.
 func _prop_offset() -> float:
-	return fx_rng.randf_range(24.0, 136.0 + _ox())
+	return fx_rng.randf_range(20.0, 100.0 + _ox())
 
 func _seed_roadside() -> void:
 	roadside_items.clear()
@@ -301,7 +302,7 @@ func _is_ev() -> bool:
 	return _current_car()["team"] == "EV"
 
 func _pal() -> Dictionary:
-	var base: Dictionary = GameData.STYLES[style_mode]
+	var base := _style()
 	var g := _golden()
 	if g <= 0.0:
 		return base
@@ -314,7 +315,7 @@ func _pal() -> Dictionary:
 
 # 0 = midday, 1 = golden hour. Day races start bright and finish at sunset.
 func _golden() -> float:
-	if style_mode != "VECTOR" or state == State.TITLE or state == State.MAP or state == State.LOBBY:
+	if not _style().has("golden") or state == State.TITLE or state == State.MAP or state == State.LOBBY:
 		return 0.0
 	return smoothstep(0.25, 0.85, distance / stage_len)
 
@@ -356,7 +357,8 @@ func _pick_level(i: int) -> void:
 	if i < 0 or i >= GameData.LEVELS.size() or not save.level_open(i):
 		return
 	level = i
-	style_mode = GameData.LEVELS[i]["look"]
+	_show_title_look()
+	_seed_roadside()
 	save.data["level"] = i
 
 # `classic` is the plain 7.5 km road that two players race on.
@@ -583,6 +585,8 @@ func _go_home() -> void:
 	duel.leave()
 	_close_sound()
 	state = State.TITLE
+	_show_title_look()
+	_seed_roadside()
 	if updates != null:
 		updates.look()
 	world_zoom = 1.0
@@ -1284,12 +1288,17 @@ func _spawn_emergency_scene() -> void:
 
 func _pick_archetype(progress: float, from_rear: bool) -> Dictionary:
 	if from_rear:
-		var fast_ids := [1, 2, 4, 6]
+		var fast_ids := [1, 2, 4, 6, 8]
+		if level_rules.get("cast", "") == "classic":
+			fast_ids = [12, 13, 14]
 		return GameData.TRAFFIC_ARCHETYPES[fast_ids[rng.randi_range(0, fast_ids.size() - 1)]]
-	var max_idx := 3 if progress < 0.18 else (GameData.TRAFFIC_ARCHETYPES.size() - 1)
-	var idx := rng.randi_range(0, max_idx)
+	if level_rules.get("cast", "") == "classic":
+		return GameData.TRAFFIC_ARCHETYPES[GameData.CLASSIC_CAST[rng.randi_range(0, GameData.CLASSIC_CAST.size() - 1)] if rng.randf() > 0.13 else GameData.GIFT_CAR]
+	var idx := rng.randi_range(0, GameData.EVERYDAY - 1)
+	if progress < 0.18: # a calm road: small cars, a van, a kombi
+		idx = [0, 1, 2, 3, 9][idx % 5]
 	if (progress > 0.35 or level_rules.has("heavy")) and rng.randf() < maxf(lerpf(0.14, 0.3, progress), float(level_rules.get("heavy", 0.0))):
-		idx = 6 if rng.randf() < 0.65 else 7
+		idx = [6, 6, 7, 10, 11][rng.randi_range(0, 4)]
 	return GameData.TRAFFIC_ARCHETYPES[idx]
 
 func _spawn_traffic_car(progress: float, from_rear: bool) -> void:
@@ -1308,11 +1317,12 @@ func _spawn_traffic_car(progress: float, from_rear: bool) -> void:
 		if bool(tc.get("hothead", false)):
 			has_active_hothead = true
 			break
-	var is_hothead := (not from_rear) and (not is_heavy) and (not has_fsd) and (not has_active_hothead) and rng.randf() < float(level_rules.get("hot", 0.34))
+	var is_hothead := (not from_rear) and (not is_heavy) and (not has_fsd) and (not has_active_hothead) and not arch.has("gift") and str(arch["shape"]) != "moto" and rng.randf() < float(level_rules.get("hot", 0.34))
+	var is_elite: bool = not duel.versus and not is_hothead and not is_heavy and not arch.has("gift") and progress > 0.4 and rng.randf() < 0.24
 	var spd := rng.randf_range(float(arch["speed_min"]), float(arch["speed_max"]))
 	if from_rear:
 		spd = maxf(speed + 68.0, rng.randf_range(212.0, 260.0))
-	var hp := 2 if is_hothead else int(arch.get("hp", 1))
+	var hp := 2 if is_hothead else int(arch.get("hp", 1)) + (1 if is_elite else 0)
 	traffic.append({
 		"x": lx,
 		"y": sy,
@@ -1348,6 +1358,12 @@ func _spawn_traffic_car(progress: float, from_rear: bool) -> void:
 		"roasted": false,
 		"hit_cd": 0.0,
 	})
+	if is_elite:
+		traffic[-1]["elite"] = true
+		traffic[-1]["can_shift"] = false
+	if arch.has("gift") and not duel.versus:
+		traffic[-1]["gift"] = true
+		traffic[-1]["can_shift"] = false
 
 # Police and ambulances come from behind with their lights on, and find their own way past you.
 func _spawn_service(kind: String) -> void:
@@ -1356,6 +1372,8 @@ func _spawn_service(kind: String) -> void:
 	if traffic.size() == before:
 		return
 	var car: Dictionary = GameData.SERVICE[kind]
+	for k: String in ["elite", "gift"]:
+		traffic[-1].erase(k)
 	traffic[-1].merge({"service": kind, "shape": car["shape"], "color": car["color"], "roof": car["roof"], "w": car["w"], "h": car["h"], "hp": car["hp"], "max_hp": car["hp"],
 		"heavy": true, "fsd": false, "team": "GAS", "roasted": true, "siren": 0.0, "spd": maxf(speed + 130.0, 250.0)}, true)
 
@@ -1394,7 +1412,7 @@ func _spawn_stage_boss() -> void:
 	var wb := _world_bounds()
 	var boss_hp := float(level_rules.get("boss", 5.0))
 	var boss_is_ev := not _is_ev()
-	var from_behind := (style_mode == "VECTOR")
+	var from_behind := level % 2 == 0
 	var start_y := (wb.end.y + 85.0) if from_behind else (wb.position.y - 75.0)
 	var start_lane_x := _lane_center(0 if player_x > ROAD_LEFT + ROAD_W * 0.5 else 3)
 	boss = {
@@ -1615,7 +1633,16 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 		var hw := (PLAYER_W + float(tc["w"])) * 0.45
 		var hh := (PLAYER_H + float(tc["h"])) * 0.45
 
-		if not bool(tc["wrecked"]) and dx < hw and dy < hh and float(tc["hit_cd"]) <= 0.0:
+		if tc.has("gift") and not bool(tc["wrecked"]) and dx < hw + 4.0 and dy < hh + 4.0: # a friend from the old days
+			tc.erase("gift")
+			tc["hit_cd"] = 1.2
+			tc["near_missed"] = true
+			tc["spd"] = speed + 150.0
+			energy = minf(100.0, energy + 30.0)
+			score += 300
+			_add_popup(float(tc["x"]), float(tc["y"]) - 46.0, "+FUEL" if not is_ev else "+POWER", SUN, false)
+			sfx.play_pickup(is_ev)
+		elif not bool(tc["wrecked"]) and dx < hw and dy < hh and float(tc["hit_cd"]) <= 0.0:
 			tc["hit_cd"] = 0.42
 			duel.claim(tc)
 			var push_sign := 1 if float(tc["x"]) >= player_x else -1
@@ -1826,6 +1853,10 @@ func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
 		_knock_into_things(tc)
 	if tc.has("service") and not bool(tc["wrecked"]):
 		_drive_service(tc, delta)
+	elif tc.has("elite") and not bool(tc["wrecked"]):
+		_hunt_power_ups(tc)
+	elif str(tc.get("shape", "")) == "pickup" and is_ev_race() and float(tc["y"]) < player_y - 40.0 and absf(float(tc["x"]) - player_x) < 70.0 and fx_rng.randf() < 0.45:
+		_emit_smoke(float(tc["x"]) + 10.0, float(tc["y"]) + 34.0, 1, 9.0) # rolling coal at an electric car
 
 	if float(tc["shunted_timer"]) > 0.0 or bool(tc["wrecked"]):
 		tc["shunted_timer"] = maxf(0.0, float(tc["shunted_timer"]) - delta)
@@ -1887,6 +1918,27 @@ func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
 			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 5.2 * delta))
 		else:
 			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, (3.2 if tc.has("service") else 5.8) * delta))
+
+func is_ev_race() -> bool:
+	return _is_ev() and state == State.PLAYING
+
+# Elite drivers know what a power-up is worth, and race you for it.
+func _hunt_power_ups(tc: Dictionary) -> void:
+	for i in range(pickups.size() - 1, -1, -1):
+		var pk: Dictionary = pickups[i]
+		var ahead := float(tc["y"]) - float(pk["y"])
+		if ahead < -20.0 or ahead > 380.0:
+			continue
+		if float(tc["shunted_timer"]) <= 0.0:
+			tc["target_x"] = _lane_center(_nearest_lane(float(pk["x"])))
+		if ahead < 46.0 and absf(float(pk["x"]) - float(tc["x"])) < 30.0:
+			pickups.remove_at(i)
+			tc["hp"] = int(tc["max_hp"])
+			tc["spd"] = float(tc["spd"]) + 35.0
+			_emit_sparks(float(tc["x"]), float(tc["y"]), 9, SUN)
+			_add_popup(float(tc["x"]), float(tc["y"]) - 44.0, "MINE!", SUN, false)
+			sfx.play_near_miss(true)
+		return
 
 # Big cars lose one life at a time, small ones two.
 func _knock_dmg(tc: Dictionary) -> int:
@@ -1950,6 +2002,10 @@ func _separate(delta: float) -> void:
 		if not touched:
 			return
 
+# Bodies may sink into each other a little, but a long truck no more than a small car.
+func _bumper(both: float) -> float:
+	return maxf(both * SOLID, both * 0.5 - 7.0)
+
 func _side_of(x: float, from_x: float) -> float:
 	if absf(x - from_x) > 0.5:
 		return signf(x - from_x)
@@ -1972,7 +2028,7 @@ func _bulldoze(wreck: Dictionary, x: float, y: float, hw: float, hh: float, delt
 
 func _part_from_player(tc: Dictionary, delta: float) -> bool:
 	var hw := (PLAYER_W + float(tc["w"])) * SOLID
-	var hh := (PLAYER_H + float(tc["h"])) * SOLID
+	var hh := _bumper(PLAYER_H + float(tc["h"]))
 	var px := hw - absf(float(tc["x"]) - player_x)
 	var py := hh - absf(float(tc["y"]) - player_y)
 	if px <= 0.01 or py <= 0.01:
@@ -2010,7 +2066,7 @@ func _part_from_player(tc: Dictionary, delta: float) -> bool:
 func _part_from_boss(tc: Dictionary, delta: float) -> bool:
 	var lead := boss
 	var hw := (float(lead["w"]) + float(tc["w"])) * SOLID
-	var hh := (float(lead["h"]) + float(tc["h"])) * SOLID
+	var hh := _bumper(float(lead["h"]) + float(tc["h"]))
 	var lx := float(lead["x"])
 	var ly := float(lead["y"])
 	var px := hw - absf(float(tc["x"]) - lx)
@@ -2034,7 +2090,7 @@ func _part_from_boss(tc: Dictionary, delta: float) -> bool:
 
 func _part_boss() -> bool:
 	var hw := (PLAYER_W + float(boss["w"])) * SOLID
-	var hh := (PLAYER_H + float(boss["h"])) * SOLID
+	var hh := _bumper(PLAYER_H + float(boss["h"]))
 	var px := hw - absf(float(boss["x"]) - player_x)
 	var py := hh - absf(float(boss["y"]) - player_y)
 	if px <= 0.01 or py <= 0.01:
@@ -2052,7 +2108,7 @@ func _part_boss() -> bool:
 
 func _part_traffic(a: Dictionary, b: Dictionary, delta: float) -> bool:
 	var hw := (float(a["w"]) + float(b["w"])) * SOLID
-	var hh := (float(a["h"]) + float(b["h"])) * SOLID
+	var hh := _bumper(float(a["h"]) + float(b["h"]))
 	var px := hw - absf(float(a["x"]) - float(b["x"]))
 	var py := hh - absf(float(a["y"]) - float(b["y"]))
 	if px <= 0.01 or py <= 0.01:
@@ -2315,6 +2371,7 @@ func _draw_environment(pal: Dictionary) -> void:
 		dune_poly.append(Vector2(dx, wy))
 	dune_poly.append(Vector2(x_left, y_bot))
 	draw_colored_polygon(dune_poly, pal["sand_dune"])
+	scenery.draw_left(pal, wb)
 	draw_rect(Rect2(ROAD_LEFT - 10.0, y_top, 10.0, span_h), pal["sand_wet"])
 
 	draw_rect(Rect2(ROAD_RIGHT, y_top, x_right - ROAD_RIGHT, span_h), pal["ocean_deep"])
@@ -2328,7 +2385,7 @@ func _draw_environment(pal: Dictionary) -> void:
 	var dry_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
 	var foam_outer := PackedVector2Array()
 	var foam_inner := PackedVector2Array()
-	var rough := 1.35 if style_mode == "RAIN" else (0.8 if style_mode == "SYNTH" or style_mode == "DAWN" else 1.0) # each level has its own sea
+	var rough := float(pal.get("rough", 1.0)) # each level has its own sea
 
 	for s_i in n_steps:
 		var wy := y_top + float(s_i) * shore_step
@@ -2387,7 +2444,9 @@ func _draw_environment(pal: Dictionary) -> void:
 		var sw := 9.0 + float((s_i * 11) % 14)
 		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
 
-	_draw_boats(pal, y_top, span_h)
+	scenery.draw_right(pal, wb)
+	if scenery.land(pal) != "grid":
+		_draw_boats(pal, y_top, span_h)
 
 	draw_rect(Rect2(ROAD_LEFT, y_top, ROAD_W, span_h), pal["road"])
 	draw_rect(Rect2(ROAD_LEFT, y_top, 6.0, span_h), pal["road_shoulder"])
@@ -2449,6 +2508,8 @@ func _draw_environment(pal: Dictionary) -> void:
 				draw_arc(Vector2(ix, iy), 12.0 * sc, 0.0, PI * 0.5, 6, Color.WHITE, 3.0 * sc)
 				draw_arc(Vector2(ix, iy), 12.0 * sc, PI, PI * 1.5, 6, Color.WHITE, 3.0 * sc)
 				draw_circle(Vector2(ix, iy), 2.5 * sc, Color.WHITE)
+			_:
+				scenery.draw_prop(kind, Vector2(ix, iy), sc, item, pal)
 
 func _finish_y() -> float:
 	return player_y - (stage_len - distance - roll_dist) * PX_PER_M
@@ -2489,7 +2550,7 @@ func _draw_boats(pal: Dictionary, y_top: float, span_h: float) -> void:
 
 # Three gulls gliding along the beach, away from the road so they never hide anything.
 func _draw_gulls() -> void:
-	if _is_dark():
+	if _is_dark() or scenery.land(_style()) == "grid":
 		return
 	var wb := _world_bounds()
 	var y := fmod(coast_phase * 0.6 + 900.0, 3100.0) + wb.position.y - 80.0
@@ -2772,6 +2833,8 @@ func _draw_traffic() -> void:
 		if tc.has("service"):
 			_draw_service_marks(tc)
 			continue
+		if tc.has("elite") and not bool(tc["wrecked"]):
+			_draw_star(tx, ty + 1.0, 9.0, true)
 		var max_hp := int(tc.get("max_hp", 1))
 		var hp := int(tc.get("hp", 1))
 		if max_hp > 1 and not bool(tc["wrecked"]):
@@ -2890,6 +2953,13 @@ func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, ac
 		_set_world_transform(Vector2(cx, cy), rot)
 	var hw := cw * 0.5
 	var hh := ch * 0.5
+	if shape == "moto":
+		_draw_moto(hw, hh, body, accent, lights_on, brake_on)
+		if in_screen_space:
+			_set_ui_transform()
+		else:
+			_set_world_transform()
+		return
 	if shape == "cyber":
 		draw_colored_polygon(_cyber_outline(hw, hh, Vector2(4.0, 6.0)), Color(0, 0, 0, 0.28))
 	else:
@@ -2909,6 +2979,36 @@ func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, ac
 		if shape == "van":
 			draw_rect(Rect2(-hw + 3.0, -hh + 14.0, cw - 6.0, ch - 19.0), accent)
 			draw_rect(Rect2(-hw + 4.0, -hh + 8.0, cw - 8.0, 8.0), Color("#1e293b"))
+		elif shape == "kombi": # a minibus taxi: roof rack and a stripe
+			draw_rect(Rect2(-hw + 3.0, -hh + 7.0, cw - 6.0, 9.0), Color("#1e293b"))
+			draw_rect(Rect2(-hw + 1.0, -hh + 20.0, 4.0, ch - 26.0), accent)
+			draw_rect(Rect2(hw - 5.0, -hh + 20.0, 4.0, ch - 26.0), accent)
+			draw_rect(Rect2(-hw + 8.0, -hh + 22.0, cw - 16.0, ch - 34.0), body.darkened(0.12))
+			for k in 3:
+				draw_rect(Rect2(-hw + 8.0, -hh + 26.0 + 12.0 * float(k), cw - 16.0, 2.5), body.darkened(0.4))
+			draw_rect(Rect2(-hw + 11.0, -hh + 30.0, 9.0, 9.0), Color("#b45309"))
+		elif shape == "pickup": # open bed, two exhaust stacks
+			draw_rect(Rect2(-hw + 4.0, -hh + 16.0, cw - 8.0, 20.0), accent)
+			draw_rect(Rect2(-hw + 7.0, -hh + 20.0, cw - 14.0, 12.0), body)
+			draw_rect(Rect2(-hw + 4.0, -hh + 40.0, cw - 8.0, ch - 46.0), body.darkened(0.5))
+			for k in 3:
+				draw_rect(Rect2(-hw + 6.0, -hh + 44.0 + 8.0 * float(k), cw - 12.0, 2.0), body.darkened(0.3))
+			draw_circle(Vector2(-hw + 6.0, -hh + 39.0), 3.0, Color("#94a3b8"))
+			draw_circle(Vector2(hw - 6.0, -hh + 39.0), 3.0, Color("#94a3b8"))
+		elif shape == "rig": # a cab pulling a long box
+			draw_rect(Rect2(-hw + 1.0, -hh + 1.0, cw - 2.0, 24.0), accent)
+			draw_rect(Rect2(-hw + 4.0, -hh + 6.0, cw - 8.0, 8.0), Color("#1e293b"))
+			draw_rect(Rect2(-hw, -hh + 25.0, cw, 5.0), Color("#0f172a"))
+			draw_rect(Rect2(-hw + 3.0, -hh + 33.0, cw - 6.0, ch - 38.0), body.darkened(0.08))
+			for k in 6:
+				draw_rect(Rect2(-hw + 3.0, -hh + 40.0 + 12.5 * float(k), cw - 6.0, 1.6), body.darkened(0.25))
+			for side: float in [-1.0, 1.0]:
+				draw_rect(Rect2(side * hw - 2.5, 8.0, 5.0, 12.0), wheel_col)
+		elif shape == "rainbow":
+			var bands: Array[Color] = [Color("#ef4444"), Color("#fb923c"), Color("#facc15"), Color("#4ade80"), Color("#38bdf8"), Color("#a78bfa")]
+			for k in 6:
+				draw_rect(Rect2(-hw + 1.0, -hh + 1.0 + float(k) * (ch - 2.0) / 6.0, cw - 2.0, (ch - 2.0) / 6.0), bands[(k + int(wave_time * 5.0)) % 6])
+			draw_rect(Rect2(-hw + 6.0, -hh + 22.0, cw - 12.0, ch - 40.0), Color("#f8fafc"))
 		elif shape == "sport":
 			draw_rect(Rect2(-hw + 3.0, -hh + 3.0, cw - 6.0, 6.0), body.lightened(0.16))
 			draw_rect(Rect2(-hw + 2.0, hh - 6.0, cw - 4.0, 4.0), accent)
@@ -2922,7 +3022,7 @@ func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, ac
 			draw_rect(Rect2(-hw + 5.5, -hh + 14.0, cw - 11.0, ch - 28.0), Color("#0f172a"))
 		else:
 			draw_rect(Rect2(-hw + 5.0, -hh + 15.0, cw - 10.0, ch - 32.0), accent)
-		if shape != "van":
+		if shape != "van" and shape != "kombi" and shape != "pickup" and shape != "rig":
 			draw_rect(Rect2(-hw + 5.0, -hh + 12.0, cw - 10.0, 9.5), Color("#1e293b"))
 			draw_rect(Rect2(-hw + 5.5, hh - 17.0, cw - 11.0, 7.0), Color("#1e293b"))
 
@@ -2958,6 +3058,22 @@ func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, ac
 		_set_ui_transform()
 	else:
 		_set_world_transform()
+
+# A delivery scooter with a box on the back.
+func _draw_moto(hw: float, hh: float, body: Color, accent: Color, lit: bool, braking: bool) -> void:
+	draw_rect(Rect2(-6.0 + 4.0, -hh + 6.0, 12.0, hh * 2.0), Color(0, 0, 0, 0.28))
+	draw_rect(Rect2(-3.0, -hh, 6.0, 13.0), INK)
+	draw_rect(Rect2(-3.0, hh - 13.0, 6.0, 13.0), INK)
+	draw_rect(Rect2(-5.0, -hh + 9.0, 10.0, hh * 2.0 - 18.0), body)
+	draw_rect(Rect2(-hw, -hh + 11.0, hw * 2.0, 3.5), INK)
+	draw_rect(Rect2(-9.5, 5.0, 19.0, 15.0), INK)
+	draw_rect(Rect2(-7.5, 7.0, 15.0, 11.0), body.lightened(0.15))
+	draw_rect(Rect2(-8.5, -8.0, 17.0, 11.0), accent)
+	draw_circle(Vector2(0.0, -5.0), 6.5, INK)
+	draw_circle(Vector2(0.0, -5.0), 5.0, SUN)
+	if lit:
+		draw_rect(Rect2(-3.0, -hh - 1.0, 6.0, 3.0), Color("#fef08a"))
+	draw_rect(Rect2(-3.5, hh - 3.0, 7.0, 3.0), Color("#ff2424") if braking else Color("#7f1d1d"))
 
 func _cyber_outline(hw: float, hh: float, off := Vector2.ZERO) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -3296,7 +3412,7 @@ func _draw_nitro() -> void:
 
 # Every column has its own drop, which starts somewhere new each time, so no strings form.
 func _draw_rain() -> void:
-	if style_mode != "RAIN":
+	if not _style().has("rain"):
 		return
 	var vp := _vp()
 	var columns := int(vp.x / 11.0)
@@ -3439,6 +3555,12 @@ func _draw_sound_button(box: Rect2) -> void:
 func _map_spot(at: Vector2) -> Vector2:
 	return Vector2(142.0 + at.x * 7.2, _vp().y * 0.5 + 6.0 - at.y * 7.2)
 
+# The qualifier waits in the open Atlantic, everything else is a real place.
+func _level_spot(i: int) -> Vector2:
+	if i < GameData.QUALIFIERS:
+		return Vector2(32.0 + 53.0 * float(i), _vp().y * 0.5 + 216.0)
+	return _map_spot(GameData.LEVELS[i]["at"])
+
 func _map_shape(points: Array[Vector2]) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	for i in points.size(): # corners cut once, so that the coast looks drawn by hand
@@ -3472,10 +3594,10 @@ func _draw_map() -> void:
 
 	# The road: asphalt as far as you have come, dots where it goes next
 	for i in GameData.LEVELS.size() - 1:
-		var way := PackedVector2Array([_map_spot(GameData.LEVELS[i]["at"])])
+		var way := PackedVector2Array([_level_spot(i)])
 		for bend: Vector2 in GameData.BENDS.get(i, []):
 			way.append(_map_spot(bend))
-		way.append(_map_spot(GameData.LEVELS[i + 1]["at"]))
+		way.append(_level_spot(i + 1))
 		if save.level_open(i + 1):
 			draw_polyline(way, CREAM, 11.0)
 			draw_polyline(way, Color("#4a5163"), 7.0)
@@ -3484,7 +3606,7 @@ func _draw_map() -> void:
 				draw_dashed_line(way[k - 1], way[k], Color(INK, 0.55), 4.0, 6.0)
 
 	for i in GameData.LEVELS.size():
-		var p := _map_spot(GameData.LEVELS[i]["at"])
+		var p := _level_spot(i)
 		if not save.level_open(i):
 			_pixel_box(Rect2(p - Vector2(13.0, 13.0), Vector2(26.0, 26.0)), INK_SOFT, INK, 3.0)
 			draw_arc(p + Vector2(0.0, -2.0), 4.0, PI, TAU, 8, MIST, 2.5)

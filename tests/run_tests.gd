@@ -337,6 +337,54 @@ func test_rules() -> void:
 	ok(m.robots.shots.size() == 1 and m.pointer_id == 0, "the button fires, and the same thumb steers on")
 	touch(m, false, m.robots.button().get_center(), 0)
 	done(m)
+	# Elite drivers race you for power-ups
+	m = game(6)
+	m.traffic.clear()
+	m._spawn_traffic_car(0.0, false)
+	m.traffic[0].merge({"elite": true, "x": m._lane_center(1), "target_x": m._lane_center(1), "y": 400.0, "spd": m.speed, "hp": 1, "max_hp": 2, "can_shift": false, "hothead": false, "fsd": false}, true)
+	m.pickups.assign([{"kind": "energy", "x": m._lane_center(2), "y": 150.0, "is_ev": true, "w": 46.0, "h": 52.0, "pulse": 0.0}])
+	for i in 90:
+		m._drive_traffic(m.traffic[0], 0, DT)
+		if not m.pickups.is_empty():
+			m.pickups[0]["y"] += 4.0
+	ok(m.pickups.is_empty() and m.traffic[0]["hp"] == 2, "an elite takes the power-up and mends its car")
+	# The rainbow car is a friend
+	m.traffic.clear()
+	m._spawn_traffic_car(0.0, false)
+	m.traffic[0].merge({"gift": true, "x": m.player_x, "target_x": m.player_x, "y": m.player_y - 30.0, "spd": m.speed, "can_shift": false, "hothead": false}, true)
+	m.energy = 40.0
+	m.hearts = 5.0
+	m._update_entities(DT, 0.0)
+	ok(m.energy == 70.0 and m.hearts == 5.0 and not m.traffic[0].has("gift"), "the rainbow car gives fuel once and never hurts")
+	done(m)
+	# The season
+	m = game(6)
+	var looks := {}
+	for i in GD.LEVELS.size():
+		looks[GD.LEVELS[i]["look"]] = true
+		for j in i:
+			var apart: Vector2 = (m._level_spot(i) - m._level_spot(j)).abs()
+			ok(maxf(apart.x, apart.y) >= 44.0, "stops %d and %d are far enough apart for a thumb" % [j + 1, i + 1])
+	ok(looks.size() == 12, "every road has its own look")
+	for look: String in GD.STYLES:
+		m.style_mode = look
+		var odds: Dictionary = m.scenery.PROPS[m.scenery.land(GD.STYLES[look])]
+		var sum := 0
+		for k: String in odds:
+			sum += int(odds[k])
+		ok(sum == 100, "%s: the odds of its scenery add up" % look)
+	m.save.data["levels"] = ""
+	m._pick_level(0)
+	ok(not str(GD.LEVELS[0]["look"]) == m.style_mode and m.scenery.land(m._style()) == "coconut", "the menu shows a real coast before the qualifier")
+	m._start_run(3)
+	ok(m.style_mode == "GRID", "and the race starts inside the computer")
+	m.level = 3
+	m._start_run(3)
+	var cast := {}
+	for i in 200:
+		cast[m._pick_archetype(0.5, i % 3 == 0)["name"]] = true
+	ok(cast.size() == 5 and cast.has("Rainbow"), "the classic road has its own cast: %s" % [cast.keys()])
+	done(m)
 	# Power-ups at the quarters
 	m = game(2)
 	m.hearts = 3.0

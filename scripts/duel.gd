@@ -18,7 +18,7 @@ const LobbyUI := preload("res://scripts/lobby_ui.gd")
 
 const SITE := "example.com/games/rager/play" # the playable web game. The landing page is one step up, at /games/rager.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
-const PROTOCOL := 1
+const PROTOCOL := 2
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.
 const CATCH_UP := 16.0 # most extra speed for the player behind
 
