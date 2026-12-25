@@ -1692,11 +1692,21 @@ func _update_boss(delta: float) -> void:
 	if float(boss["x"]) < b_min or float(boss["x"]) > b_max:
 		boss["x"] = clampf(float(boss["x"]), b_min + 4.0, b_max - 4.0)
 		if float(boss["stun_timer"]) > 0.05 or float(boss["lunge_timer"]) > 0.0:
+			var throw_vx := float(boss["vx"])
+			# Thrown hard at the kerb when it is nearly done: it does not come back from that.
+			var over := float(boss["stun_timer"]) > 0.05 and absf(throw_vx) > 200.0 and float(boss["hp"]) <= 2.0
 			boss["lunge_timer"] = 0.0
-			boss["vx"] = -float(boss["vx"]) * 0.35
-			_damage_boss(1.0)
+			boss["vx"] = -throw_vx * 0.35
+			_damage_boss(2.0 if over else 1.0)
+			if over:
+				_boss_over_kerb(signf(throw_vx))
 		else:
 			boss["vx"] = 0.0
+	if not bool(boss.get("active", false)):
+		return
+	_boss_into_cars()
+	if not bool(boss.get("active", false)):
+		return
 
 	var dx := absf(player_x - float(boss["x"]))
 	var dy := absf(player_y - float(boss["y"]))
@@ -1728,6 +1738,37 @@ func _update_boss(delta: float) -> void:
 			boss["vx"] = push_dir * 140.0
 			boss["lunge_timer"] = 0.0
 			_take_damage(1.0)
+
+# Off the road it goes, and blows up in the scenery.
+func _boss_over_kerb(side: float) -> void:
+	if traffic.is_empty() or not bool(traffic[-1].get("burning", false)):
+		return
+	var wreck: Dictionary = traffic[-1]
+	wreck["vx"] = side * 330.0
+	wreck["spin_vel"] = side * 10.0
+	_emit_sparks(float(wreck["x"]), float(wreck["y"]), 26, SUN)
+	_emit_smoke(float(wreck["x"]) + side * 40.0, float(wreck["y"]), 8, 20.0)
+	takedown_banner_sub = "OFF THE ROAD! +2000"
+	score += 500
+	sfx.play_crash()
+
+# A boss that lunges or is thrown into another car wrecks it, and hurts itself.
+func _boss_into_cars() -> void:
+	if (float(boss["stun_timer"]) <= 0.05 and float(boss["lunge_timer"]) <= 0.0) or absf(float(boss["vx"])) < 200.0:
+		return
+	for tc: Dictionary in traffic:
+		if bool(tc["wrecked"]) or bool(tc.get("mirror", false)) or GameData.spared(tc) or (float(tc["x"]) - float(boss["x"])) * float(boss["vx"]) <= 0.0:
+			continue
+		if absf(float(tc["x"]) - float(boss["x"])) < (float(tc["w"]) + float(boss["w"])) * 0.48 and absf(float(tc["y"]) - float(boss["y"])) < (float(tc["h"]) + float(boss["h"])) * 0.46:
+			var push := signf(float(boss["vx"]))
+			tc["vx"] = push * 300.0
+			tc["spin_vel"] = push * 9.0
+			boss["vx"] = -push * 120.0
+			boss["lunge_timer"] = 0.0
+			boss["stun_timer"] = 0.6
+			_damage_traffic(tc, 9, "PILE-UP!")
+			_damage_boss(1.0)
+			return
 
 # Flames where the biker has been: harmless beside you, not in front of you.
 func _leave_flames(delta: float) -> void:

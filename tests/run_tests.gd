@@ -1880,6 +1880,54 @@ func test_bosses() -> void:
 	b._process(DT)
 	ok(b.hearts < 5.0 and b.hearts > 4.0 and b.hazards.is_empty(), "a flame burns once (%.2f)" % b.hearts)
 	done(b)
+	# Thrown at the kerb: hurt while strong, over it when nearly done
+	for hp: float in [5.0, 2.0]:
+		for side: float in [-1.0, 1.0]:
+			var m: Node = lone.call("car")
+			quiet.call(m)
+			m.invuln_timer = 9.0
+			m.boss["hp"] = hp
+			m.boss["y"] = m.player_y - 200.0
+			m.boss["x"] = m.ROAD_LEFT + 60.0 if side < 0.0 else m.ROAD_RIGHT - 60.0
+			m.boss["vx"] = side * 540.0
+			m.boss["stun_timer"] = 0.85
+			for i in 20:
+				m._process(DT)
+			if hp > 2.0:
+				ok(m.boss["active"] and is_equal_approx(m.boss["hp"], hp - 1.0), "a strong boss bounces off the kerb (%.1f)" % m.boss["hp"])
+			else:
+				ok(m.boss_defeated and m.traffic.size() >= 1, "a weak boss goes over the kerb")
+				var far := 0.0
+				for i in 60:
+					m._process(DT)
+					for tc in m.traffic:
+						if tc["wrecked"]:
+							far = maxf(far, (tc["x"] - 270.0) * side)
+				ok(far > m.ROAD_RIGHT - 270.0 + 20.0, "and ends up off the road (%.0f)" % far)
+			ok(m.repairs == 0, "the kerb breaks nothing")
+			done(m)
+	# Into another car, but never an ambulance
+	for service: bool in [false, true]:
+		var m: Node = lone.call("car")
+		quiet.call(m)
+		m.invuln_timer = 9.0
+		m._spawn_traffic_car(0.5, false)
+		var tc: Dictionary = m.traffic[0]
+		if service:
+			tc["service"] = "ambulance"
+		m.boss["x"] = 200.0
+		m.boss["y"] = 300.0
+		m.boss["vx"] = 500.0
+		m.boss["stun_timer"] = 0.85
+		tc["x"] = 262.0
+		tc["target_x"] = 262.0
+		tc["y"] = 300.0
+		for i in 12:
+			m._process(DT)
+		ok(tc["wrecked"] == (not service), "thrown into %s" % ("an ambulance: spared" if service else "a car: wrecked"))
+		ok((m.boss["hp"] < m.boss["max_hp"]) == (not service), "the boss %s" % ("is fine" if service else "is hurt too"))
+		ok(m.repairs == 0, "a pile-up breaks nothing")
+		done(m)
 	# Everyone can be beaten, and stays as a wreck
 	for who: String in GD.BOSSES:
 		var m: Node = lone.call(who)
