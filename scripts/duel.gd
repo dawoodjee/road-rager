@@ -784,7 +784,7 @@ func _make_car(c: Dictionary) -> Dictionary:
 	var arch: Dictionary = GameData.TRAFFIC_ARCHETYPES[int(c["arch"])]
 	var hot := int(c["flags"]) & 2 != 0
 	var tc := {"id": c["id"], "arch": c["arch"], "x": c["x"], "y": 0.0, "net_t": clock,
-		"w": arch["w"], "h": arch["h"], "shape": "sport" if hot else str(arch["shape"]),
+		"w": GameData.HOTHEAD_SIZE.x if hot else arch["w"], "h": GameData.HOTHEAD_SIZE.y if hot else arch["h"], "shape": "sport" if hot else str(arch["shape"]),
 		"color": Color("#1e293b") if hot else arch["color"], "roof": Color("#ef4444") if hot else arch["roof"],
 		"team": arch["team"], "max_hp": maxi(int(c["hp"]), 2 if hot else int(arch["hp"])), "heavy": arch["heavy"],
 		"spin_vel": 0.0, "shift_dir": 1, "can_shift": false, "shifted": false, "telegraph": 0.0, "chase_timer": 0.0, "ram_cd": 0.9,

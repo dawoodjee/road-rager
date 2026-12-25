@@ -130,6 +130,13 @@ const TAKEDOWN_GAS_ROASTS := [
 ]
 
 # Proportionally slimmer traffic cars + Armored FSD Heavies ("cyber")
+# Not in the list below: they never come by chance.
+const SERVICE := {
+	"police": {"shape": "sedan", "color": Color("#1f2f5c"), "roof": Color("#f8fafc"), "w": 34.0, "h": 64.0, "hp": 3},
+	"ambulance": {"shape": "van", "color": Color("#f8fafc"), "roof": Color("#e2e8f0"), "w": 40.0, "h": 78.0, "hp": 9},
+}
+const HOTHEAD_SIZE := Vector2(35.0, 63.0) # the same body as CrimsonGT, so the same size
+
 const TRAFFIC_ARCHETYPES := [
 	{"name": "EcoPod", "team": "EV", "shape": "hatch", "color": Color("#f1f5f9"), "roof": Color("#334155"), "w": 33.0, "h": 56.0, "speed_min": 148.0, "speed_max": 192.0, "hp": 1, "heavy": false, "fsd": false},
 	{"name": "SunBreeze", "team": "EV", "shape": "sedan", "color": Color("#38bdf8"), "roof": Color("#0f172a"), "w": 34.0, "h": 64.0, "speed_min": 172.0, "speed_max": 222.0, "hp": 1, "heavy": false, "fsd": false},
@@ -138,7 +145,7 @@ const TRAFFIC_ARCHETYPES := [
 	{"name": "CrimsonGT", "team": "GAS", "shape": "sport", "color": Color("#f97316"), "roof": Color("#431407"), "w": 35.0, "h": 63.0, "speed_min": 198.0, "speed_max": 250.0, "hp": 1, "heavy": false, "fsd": false},
 	{"name": "TechLux", "team": "EV", "shape": "sedan", "color": Color("#94a3b8"), "roof": Color("#0f172a"), "w": 34.0, "h": 64.0, "speed_min": 188.0, "speed_max": 238.0, "hp": 1, "heavy": false, "fsd": true},
 	{"name": "CyberWedge", "team": "EV", "shape": "cyber", "color": Color("#cbd5e1"), "roof": Color("#1e293b"), "w": 40.0, "h": 74.0, "speed_min": 176.0, "speed_max": 224.0, "hp": 3, "heavy": true, "fsd": true},
-	{"name": "IronHog", "team": "GAS", "shape": "cyber", "color": Color("#57534e"), "roof": Color("#1c1917"), "w": 41.0, "h": 75.0, "speed_min": 170.0, "speed_max": 216.0, "hp": 3, "heavy": true, "fsd": false},
+	{"name": "IronHog", "team": "GAS", "shape": "cyber", "color": Color("#57534e"), "roof": Color("#1c1917"), "w": 40.0, "h": 74.0, "speed_min": 170.0, "speed_max": 216.0, "hp": 3, "heavy": true, "fsd": false},
 ]
 
 # Handcrafted coastal palettes with richer layered water & warm beach tones

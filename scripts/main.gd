@@ -156,13 +156,16 @@ var emergency_scenes: Array = []
 var sparks: Array = []
 var smoke_puffs: Array = []
 var skid_marks: Array = []
+var parts: Array = [] # wheels, doors and bumpers that came off
 var popups: Array = []
 var roadside_items: Array = []
 var spawn_timer := 0.9
 var rear_spawn_timer := 1.8
 var hazard_timer := 3.2
 var pickup_timer := 3.4
-var view_pickup_timer := 4.0
+var quarter := 0 # quarters of the road already passed
+var next_service_dist := 900.0 # the next police car or ambulance
+var service_count := 0
 
 var rng := RandomNumberGenerator.new() # race events only: same seed, same race
 var fx_rng := RandomNumberGenerator.new() # scenery, sparks and other decoration
@@ -426,12 +429,15 @@ func _start_run(run_seed := -1, classic := false) -> void:
 	sparks.clear()
 	smoke_puffs.clear()
 	skid_marks.clear()
+	parts.clear()
 	popups.clear()
 	spawn_timer = 0.9
 	rear_spawn_timer = 2.0
 	hazard_timer = 2.8
 	pickup_timer = 3.5
-	view_pickup_timer = 4.0
+	quarter = 0
+	service_count = 0
+	next_service_dist = rng.randf_range(700.0, 1100.0)
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
@@ -742,7 +748,7 @@ const NUMBERS := {"player_x": 270.0, "player_y": 720.0, "player_vx": 0.0, "playe
 	"hearts": 3.0, "distance": 0.0, "world_zoom": 1.0, "shake": 0.0, "hitstop_timer": 0.0, "slowmo_timer": 0.0, "finish_roll": 0.0, "roll_dist": 0.0,
 	"dying_timer": 0.0, "dying_spin": 0.0, "dying_spin_vel": 0.0, "boss_intro_timer": 0.0, "countdown_timer": 0.0, "invuln_timer": 0.0, "scrape_timer": 0.0,
 	"flat_tire_timer": 0.0, "oil_slip_timer": 0.0, "scroll_offset": 0.0, "coast_phase": 0.0, "wave_time": 0.0, "run_time": 0.0, "result_time": 0.0,
-	"spawn_timer": 1.0, "rear_spawn_timer": 1.0, "hazard_timer": 3.0, "pickup_timer": 3.0, "view_pickup_timer": 4.0, "drag_throttle": 0.3,
+	"spawn_timer": 1.0, "rear_spawn_timer": 1.0, "hazard_timer": 3.0, "pickup_timer": 3.0, "next_service_dist": 900.0, "drag_throttle": 0.3,
 	"stage_len": 7500.0, "boss_at": 0.8, "long_view_timer": 0.0, "damage_flash": 0.0, "next_emergency_dist": 1400.0, "last_pickup_dist": 0.0}
 
 var _tick_done := true
@@ -807,7 +813,7 @@ func _repair() -> void:
 		dying_timer = minf(dying_timer, 0.1)
 		finish_roll = minf(finish_roll, 0.1)
 
-	var road: Array = [traffic, hazards, pickups, emergency_scenes, sparks, smoke_puffs, skid_marks, popups]
+	var road: Array = [traffic, hazards, pickups, emergency_scenes, sparks, smoke_puffs, skid_marks, popups, parts]
 	for group: Array in road:
 		for i in range(group.size() - 1, -1, -1):
 			if _strikes >= 3 or not _whole(group[i]):
@@ -1236,14 +1242,20 @@ func _update_spawners(delta: float) -> void:
 		pickup_timer = rng.randf_range(5.0, 6.8)
 		last_pickup_dist = distance
 
-	if not repair_spawned and progress >= 0.42 and progress <= boss_at - 0.02 and hearts < MAX_HEARTS - 0.15:
+	# Power-ups wait at the quarters of the road: drone, repair, drone
+	if quarter < 3 and progress >= 0.25 * float(quarter + 1):
+		quarter += 1
+		if quarter != 2:
+			_spawn_pickup("view")
+	if quarter >= 2 and not repair_spawned and progress <= boss_at - 0.02 and hearts < MAX_HEARTS - 0.15:
 		repair_spawned = true
 		_spawn_pickup("repair")
 
-	view_pickup_timer -= delta
-	if view_pickup_timer <= 0.0 and long_view_timer <= 1.5:
-		_spawn_pickup("view")
-		view_pickup_timer = rng.randf_range(14.0, 18.0)
+	if distance >= next_service_dist and not boss_alive:
+		next_service_dist = distance + rng.randf_range(1300.0, 1900.0)
+		if progress < boss_at - 0.08:
+			_spawn_service("ambulance" if service_count % 2 == 0 else "police")
+			service_count += 1
 
 func _spawn_emergency_scene() -> void:
 	var wb := _world_bounds()
@@ -1296,8 +1308,8 @@ func _spawn_traffic_car(progress: float, from_rear: bool) -> void:
 		"can_shift": (not from_rear) and (not is_hothead) and (not has_fsd) and rng.randf() < lerpf(0.16, 0.34, progress),
 		"shifted": false,
 		"telegraph": 0.0,
-		"w": arch["w"],
-		"h": arch["h"],
+		"w": GameData.HOTHEAD_SIZE.x if is_hothead else arch["w"],
+		"h": GameData.HOTHEAD_SIZE.y if is_hothead else arch["h"],
 		"shape": "sport" if is_hothead else str(arch["shape"]),
 		"color": Color("#1e293b") if is_hothead else arch["color"],
 		"roof": Color("#ef4444") if is_hothead else arch["roof"],
@@ -1320,6 +1332,46 @@ func _spawn_traffic_car(progress: float, from_rear: bool) -> void:
 		"roasted": false,
 		"hit_cd": 0.0,
 	})
+
+# Police and ambulances come from behind with their lights on, and find their own way past you.
+func _spawn_service(kind: String) -> void:
+	var before := traffic.size()
+	_spawn_traffic_car(0.0, true)
+	if traffic.size() == before:
+		return
+	var car: Dictionary = GameData.SERVICE[kind]
+	traffic[-1].merge({"service": kind, "shape": car["shape"], "color": car["color"], "roof": car["roof"], "w": car["w"], "h": car["h"], "hp": car["hp"], "max_hp": car["hp"],
+		"heavy": true, "fsd": false, "team": "GAS", "roasted": true, "siren": 0.0, "spd": maxf(speed + 130.0, 250.0)}, true)
+
+# Look for a lane with room before reaching the car ahead, and keep well clear of the player.
+func _drive_service(tc: Dictionary, delta: float) -> void:
+	tc["siren"] = float(tc.get("siren", 0.0)) + delta
+	if float(tc["siren"]) > 0.62:
+		tc["siren"] = 0.0
+		tc["siren_low"] = not bool(tc.get("siren_low", false))
+		if absf(float(tc["y"]) - player_y) < 620.0:
+			sfx.play("siren_low" if tc["siren_low"] else "siren")
+	if bool(tc.get("enraged", false)):
+		return
+	tc["spd"] = lerpf(float(tc["spd"]), maxf(speed + 130.0, 250.0), minf(1.0, 2.0 * delta))
+	var best := -1
+	var best_cost := INF
+	for lane in 4:
+		var x := _lane_center(lane)
+		var cost := absf(x - float(tc["x"])) * 0.6
+		var ahead := float(tc["y"]) - player_y
+		if ahead > -90.0 and ahead < 560.0 and absf(x - player_x) < 62.0:
+			cost += 900.0
+		for other in traffic:
+			if is_same(other, tc) or bool(other["wrecked"]):
+				continue
+			var gap := float(tc["y"]) - float(other["y"])
+			if gap > -90.0 and gap < 330.0 and absf(x - float(other["x"])) < 44.0:
+				cost += 300.0
+		if cost < best_cost:
+			best_cost = cost
+			best = lane
+	tc["target_x"] = _lane_center(best)
 
 func _spawn_stage_boss() -> void:
 	boss_spawned = true
@@ -1354,7 +1406,7 @@ func _spawn_hazard() -> void:
 	var wb := _world_bounds()
 	var lane := rng.randi_range(0, 3)
 	var lx := _lane_center(lane) + rng.randf_range(-10.0, 10.0)
-	var kind := "oil" if rng.randf() < float(level_rules.get("oil", 0.70)) else "pothole"
+	var kind := "oil" if rng.randf() < float(level_rules.get("oil", 0.70)) else ("pothole" if rng.randf() < 0.55 else "debris")
 	hazards.append({
 		"kind": kind,
 		"x": lx,
@@ -1382,6 +1434,11 @@ func _update_boss(delta: float) -> void:
 		return
 	boss["hit_cd"] = maxf(0.0, float(boss["hit_cd"]) - delta)
 	boss["stun_timer"] = maxf(0.0, float(boss["stun_timer"]) - delta)
+	var hurt := 1.0 - float(boss["hp"]) / maxf(1.0, float(boss["max_hp"]))
+	if hurt > 0.3 and fx_rng.randf() < hurt * 0.4: # smoke first, fire near the end
+		_emit_smoke(float(boss["x"]), float(boss["y"]) - 22.0, 1, 5.0 + 7.0 * hurt)
+		if hurt > 0.65:
+			_emit_sparks(float(boss["x"]), float(boss["y"]) - 22.0, 1, Color("#ff8a3d"))
 
 	if bool(boss.get("from_behind_intro", false)):
 		boss["y"] = float(boss["y"]) - 430.0 * delta
@@ -1492,9 +1549,21 @@ func _damage_boss(dmg: float) -> void:
 		energy = minf(100.0, energy + 20.0)
 		_emit_sparks(float(boss["x"]), float(boss["y"]), 34, Color("#f97316"))
 		_emit_smoke(float(boss["x"]), float(boss["y"]), 8, 18.0)
+		_leave_boss_wreck()
 		takedown_banner_text = "BOSS KO!"
 		takedown_banner_sub = "+1500"
 		takedown_banner_timer = 1.6
+
+# The beaten boss stays on the road as a burning wreck.
+func _leave_boss_wreck() -> void:
+	var bx := float(boss["x"])
+	var ev := bool(boss.get("is_ev", false))
+	var side := 1.0 if bx >= player_x else -1.0
+	traffic.append({"x": bx, "y": float(boss["y"]), "target_x": bx, "vx": side * 150.0, "spin": 0.0, "spin_vel": side * 5.0, "shift_dir": 1, "can_shift": false, "shifted": false,
+		"telegraph": 0.0, "w": 40.0, "h": 74.0, "shape": "cyber" if ev else "muscle", "color": Color("#1f2937"), "roof": Color("#22d3ee") if ev else Color("#f59e0b"),
+		"team": "EV" if ev else "GAS", "arch": 6 if ev else 2, "hp": 0, "max_hp": 1, "heavy": true, "fsd": false, "hothead": false, "enraged": false, "chase_timer": 0.0, "ram_cd": 0.9,
+		"brake_flash": 0.0, "from_rear": false, "shunted_timer": 0.0, "wrecked": true, "burning": true, "spd": 60.0, "near_missed": true, "roasted": true, "hit_cd": 0.0})
+	_shed_parts(bx, float(boss["y"]), Color("#1f2937"), 9)
 
 func _update_entities(delta: float, px_per_sec: float) -> void:
 	var wb := _world_bounds()
@@ -1521,6 +1590,9 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 		# Subtle smoke wisp on damaged cars!
 		if not bool(tc["wrecked"]) and int(tc["hp"]) < int(tc["max_hp"]) and randf() < 0.14:
 			_emit_smoke(float(tc["x"]), float(tc["y"]) - 12.0, 1, 5.0)
+		if bool(tc.get("burning", false)) and fx_rng.randf() < 0.5:
+			_emit_smoke(float(tc["x"]), float(tc["y"]) - 8.0, 1, 11.0)
+			_emit_sparks(float(tc["x"]), float(tc["y"]) - 8.0, 1, Color("#ff8a3d"))
 
 		var dx := absf(player_x - float(tc["x"]))
 		var dy := absf(player_y - float(tc["y"]))
@@ -1536,7 +1608,13 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 			var bad_nose_angle := dx <= hw * 0.42 and float(tc["y"]) < player_y - 8.0 and not boosting
 			var hard_whip := absf(player_vx) >= 155.0
 
-			if bool(tc.get("hothead", false)) and not bool(tc.get("enraged", false)):
+			tc["knocked"] = 1.3 # until then, whatever it runs into hurts it too
+			var service := str(tc.get("service", ""))
+			if service == "ambulance" and not hit_from_behind:
+				score = maxi(0, score - 500)
+				combo = 0
+				_add_popup(float(tc["x"]), float(tc["y"]) - 46.0, "-500", CORAL, false)
+			if (service == "police" or bool(tc.get("hothead", false))) and not bool(tc.get("enraged", false)):
 				tc["enraged"] = true
 				tc["chase_timer"] = 9.0
 				sfx.play_horn()
@@ -1554,7 +1632,7 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 				tc["shunted_timer"] = 1.4
 				player_vx = -push_dir * 95.0
 				_damage_traffic(tc, 2, "BOOST KO")
-			elif bool(tc["fsd"]) and not hard_whip:
+			elif service == "ambulance" or (bool(tc["fsd"]) and not hard_whip):
 				player_vx = -push_dir * 260.0
 				tc["vx"] = push_dir * 85.0
 				tc["shunted_timer"] = 0.25
@@ -1586,6 +1664,7 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 				if int(tc["hp"]) > 1:
 					tc["hp"] = int(tc["hp"]) - 1
 					_emit_smoke(float(tc["x"]), float(tc["y"]), 2, 7.0)
+					_shed_parts(float(tc["x"]), float(tc["y"]), tc["color"], 1)
 					if desired_lane < 0 or desired_lane > 3:
 						# Already in outer lane -> knocked straight into the guardrail!
 						tc["vx"] = push_dir * 420.0
@@ -1636,6 +1715,12 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 					speed = maxf(95.0, speed - 22.0)
 					shake = maxf(shake, 3.5)
 					sfx.play_oil_slip()
+			elif kind == "debris":
+				hazards.remove_at(i)
+				speed = maxf(92.0, speed - 12.0)
+				_scatter_debris(hz)
+				_take_damage(0.2)
+				continue
 			else:
 				hazards.remove_at(i)
 				if flat_tire_timer <= 0.0:
@@ -1711,6 +1796,11 @@ func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
 		rel_spd = maxf(rel_spd, 340.0)
 	tc["y"] = float(tc["y"]) + rel_spd * delta
 	tc["hit_cd"] = maxf(0.0, float(tc["hit_cd"]) - delta)
+	if float(tc.get("knocked", 0.0)) > 0.0 and not bool(tc["wrecked"]):
+		tc["knocked"] = float(tc["knocked"]) - delta
+		_knock_into_things(tc)
+	if tc.has("service") and not bool(tc["wrecked"]):
+		_drive_service(tc, delta)
 
 	if float(tc["shunted_timer"]) > 0.0 or bool(tc["wrecked"]):
 		tc["shunted_timer"] = maxf(0.0, float(tc["shunted_timer"]) - delta)
@@ -1724,7 +1814,10 @@ func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
 		if not bool(tc["wrecked"]) and (float(tc["x"]) < ROAD_LEFT + float(tc["w"]) * 0.45 or float(tc["x"]) > ROAD_RIGHT - float(tc["w"]) * 0.45):
 			tc["x"] = clampf(float(tc["x"]), ROAD_LEFT + 14.0, ROAD_RIGHT - 14.0)
 			tc["vx"] = -float(tc["vx"]) * 0.25
-			_damage_traffic(tc, 2, "WALL KO")
+			_damage_traffic(tc, _knock_dmg(tc), "WALL KO")
+			if not bool(tc["wrecked"]): # a tough one bounces back to its lane
+				tc["shunted_timer"] = 0.0
+				tc["target_x"] = _lane_center(_nearest_lane(float(tc["x"])))
 		if not bool(tc["wrecked"]):
 			for j in traffic.size():
 				if j == i:
@@ -1733,9 +1826,10 @@ func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
 				if bool(other["wrecked"]):
 					continue
 				if absf(float(tc["x"]) - float(other["x"])) < (float(tc["w"]) + float(other["w"])) * 0.48 and absf(float(tc["y"]) - float(other["y"])) < (float(tc["h"]) + float(other["h"])) * 0.48:
-					_damage_traffic(tc, 2, "CHAIN KO")
+					_damage_traffic(tc, _knock_dmg(tc), "CHAIN KO")
 					other["fsd"] = false
-					_damage_traffic(other, 2, "CHAIN KO")
+					_damage_traffic(other, _knock_dmg(other), "CHAIN KO")
+					tc["knocked"] = 0.0
 					break
 	else:
 		tc["spin"] = lerpf(float(tc["spin"]), 0.0, minf(1.0, 8.0 * delta))
@@ -1767,7 +1861,37 @@ func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
 				tc["brake_flash"] = 0.35
 			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 5.2 * delta))
 		else:
-			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 5.8 * delta))
+			tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, (3.2 if tc.has("service") else 5.8) * delta))
+
+# Big cars lose one life at a time, small ones two.
+func _knock_dmg(tc: Dictionary) -> int:
+	return 1 if bool(tc.get("heavy", false)) else 2
+
+# A car you knocked aside gets hurt by what it lands on: a hole, loose parts or another car.
+func _knock_into_things(tc: Dictionary) -> void:
+	var at := Vector2(float(tc["x"]), float(tc["y"]))
+	for i in range(hazards.size() - 1, -1, -1):
+		var hz: Dictionary = hazards[i]
+		if str(hz.get("kind", "oil")) == "oil" or absf(float(hz["x"]) - at.x) > float(tc["w"]) * 0.5 + 8.0 or absf(float(hz["y"]) - at.y) > float(tc["h"]) * 0.5 + 6.0:
+			continue
+		var hole := str(hz["kind"]) == "pothole"
+		hazards.remove_at(i)
+		tc["knocked"] = 0.0
+		if not hole:
+			_scatter_debris(hz)
+		_shed_parts(at.x, at.y, tc["color"], 1)
+		_damage_traffic(tc, 1, "POTHOLE KO" if hole else "SCRAP KO")
+		return
+	if float(tc["shunted_timer"]) > 0.0:
+		return # a sliding car has its own check
+	for other in traffic:
+		if is_same(other, tc) or bool(other["wrecked"]):
+			continue
+		if absf(at.x - float(other["x"])) < (float(tc["w"]) + float(other["w"])) * 0.48 and absf(at.y - float(other["y"])) < (float(tc["h"]) + float(other["h"])) * 0.46:
+			tc["knocked"] = 0.0
+			_damage_traffic(tc, 1, "CHAIN KO")
+			_damage_traffic(other, 1, "CHAIN KO")
+			return
 
 # Cars brake for the car ahead instead of driving through it.
 func _follow_traffic(tc: Dictionary, delta: float) -> void:
@@ -1951,7 +2075,7 @@ func _pass_by(tc: Dictionary, delta: float) -> void:
 	tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 5.0 * delta))
 
 func _damage_traffic(tc: Dictionary, dmg: int, reason: String) -> void:
-	if bool(tc["wrecked"]):
+	if bool(tc["wrecked"]) or str(tc.get("service", "")) == "ambulance": # nobody wrecks an ambulance
 		return
 	duel.claim(tc)
 	tc["hp"] = int(tc["hp"]) - dmg
@@ -1980,6 +2104,8 @@ func _trigger_takedown(tc: Dictionary, reason: String) -> void:
 	shake = 13.0
 	_emit_sparks(float(tc["x"]), float(tc["y"]), 22, Color("#fde047"))
 	_emit_smoke(float(tc["x"]), float(tc["y"]), 4, 12.0)
+	_shed_parts(float(tc["x"]), float(tc["y"]), tc["color"], 7 if is_heavy else 5)
+	tc["burning"] = is_heavy or is_hot
 	sfx.play_takedown()
 	Input.vibrate_handheld(110)
 	takedown_banner_text = reason
@@ -2001,6 +2127,20 @@ func _emit_sparks(x: float, y: float, count: int, col: Color) -> void:
 			"max_life": 0.36,
 			"col": col,
 		})
+
+# Real pieces fly off, tumble, and stay on the road until you have passed them.
+func _shed_parts(x: float, y: float, paint: Color, count: int) -> void:
+	for i in count:
+		if parts.size() >= 48:
+			parts.remove_at(0)
+		var away := Vector2.from_angle(fx_rng.randf_range(0.0, TAU)) * fx_rng.randf_range(60.0, 210.0)
+		parts.append({"x": x, "y": y, "vx": away.x, "vy": away.y, "rot": fx_rng.randf_range(0.0, TAU), "spin": fx_rng.randf_range(-13.0, 13.0),
+			"kind": (i + fx_rng.randi_range(0, 1)) % 4, "col": paint.darkened(0.12)})
+
+func _scatter_debris(hz: Dictionary) -> void:
+	_shed_parts(float(hz["x"]), float(hz["y"]), Color("#8b96a8"), 4)
+	_emit_sparks(float(hz["x"]), float(hz["y"]), 7, Color("#fbbf24"))
+	sfx.play_pothole()
 
 func _emit_smoke(x: float, y: float, count: int, radius: float) -> void:
 	for _i in count:
@@ -2052,6 +2192,16 @@ func _update_fx(delta: float, px_per_sec: float) -> void:
 
 	var wb := _world_bounds()
 	var scroll_dy := px_per_sec * delta
+	for i in range(parts.size() - 1, -1, -1):
+		var bit: Dictionary = parts[i]
+		var slow := maxf(0.0, 1.0 - 2.6 * delta)
+		bit["x"] = float(bit["x"]) + float(bit["vx"]) * delta
+		bit["y"] = float(bit["y"]) + float(bit["vy"]) * delta + scroll_dy
+		bit["rot"] = float(bit["rot"]) + float(bit["spin"]) * delta
+		for k: String in ["vx", "vy", "spin"]:
+			bit[k] = float(bit[k]) * slow
+		if float(bit["y"]) > wb.end.y + 60.0:
+			parts.remove_at(i)
 	for i in range(skid_marks.size() - 1, -1, -1):
 		var sk: Dictionary = skid_marks[i]
 		sk["y"] = float(sk["y"]) + scroll_dy
@@ -2073,6 +2223,7 @@ func _draw() -> void:
 	_draw_emergency_scenes()
 	_draw_skid_marks()
 	_draw_hazards()
+	_draw_parts()
 	_draw_pickups()
 	_draw_traffic()
 	_draw_boss()
@@ -2148,12 +2299,14 @@ func _draw_environment(pal: Dictionary) -> void:
 	var dry_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
 	var foam_outer := PackedVector2Array()
 	var foam_inner := PackedVector2Array()
+	var rough := 1.35 if style_mode == "RAIN" else (0.8 if style_mode == "SYNTH" or style_mode == "DAWN" else 1.0) # each level has its own sea
 
 	for s_i in n_steps:
 		var wy := y_top + float(s_i) * shore_step
 		var world_y := wy - coast_phase
 		var cove := sin(world_y * 0.0065) * 13.0 + cos(world_y * 0.015) * 5.0
-		var swell := sin(wy * 0.025 + wave_time * 2.0) * 4.2 + cos(wy * 0.055 - wave_time * 1.4) * 2.2
+		# waves belong to the water, so they pass by with the coast, and the whole edge washes in and out
+		var swell := (sin(world_y * 0.021 + wave_time * 1.7) * 4.6 + cos(world_y * 0.043 - wave_time * 1.2) * 2.4 + sin(wave_time * 1.05 + world_y * 0.003) * 6.0) * rough
 
 		var dry_x := ROAD_RIGHT + 18.0 + cove * 0.7
 		var wet_x := dry_x + 11.0 + swell * 0.35
@@ -2179,6 +2332,17 @@ func _draw_environment(pal: Dictionary) -> void:
 	draw_colored_polygon(azure_poly, pal["ocean_azure"])
 	draw_colored_polygon(mid_poly, pal["ocean_mid"])
 	draw_colored_polygon(shallow_poly, pal["water_shallow"])
+	# Wave crests roll in from the deep and break near the beach
+	for w_i in 4:
+		var way := fposmod(wave_time * 0.11 * rough + float(w_i) * 0.25, 1.0)
+		var crest := Color(pal["foam"], sin(way * PI) * 0.55)
+		for i in range(foam_outer.size() - 1):
+			var at_y := foam_outer[i].y - coast_phase
+			if sin(at_y * 0.012 + float(w_i) * 2.3) < -0.15:
+				continue
+			var a := lerpf(150.0, 6.0, way) + sin(at_y * 0.02 + float(w_i)) * 7.0
+			var b := lerpf(150.0, 6.0, way) + sin((at_y + shore_step) * 0.02 + float(w_i)) * 7.0
+			draw_line(foam_outer[i] + Vector2(a, 0.0), foam_outer[i + 1] + Vector2(b, 0.0), crest, 1.5 + 2.0 * way)
 	draw_colored_polygon(wet_poly, pal["sand_wet"])
 	draw_colored_polygon(dry_poly, pal["sand"])
 
@@ -2189,8 +2353,8 @@ func _draw_environment(pal: Dictionary) -> void:
 
 	var glint_span := int(maxf(120.0, x_right - ROAD_RIGHT - 90.0))
 	for s_i in 16 + int(_ox() / 12.0):
-		var sy := fmod(float(s_i) * 149.0 + coast_phase * 0.72, span_h) + y_top
-		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span)
+		var sy := fmod(float(s_i) * 149.0 + coast_phase * 0.94, span_h) + y_top
+		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span) + sin(wave_time * 1.3 + float(s_i)) * 7.0
 		var sw := 9.0 + float((s_i * 11) % 14)
 		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
 
@@ -2391,8 +2555,40 @@ func _draw_hazards() -> void:
 			draw_circle(Vector2(x, y), r * 0.78, Color("#111827"))
 			draw_circle(Vector2(x - 4.0, y - 3.0), r * 0.35, Color(0.38, 0.28, 0.62, 0.55))
 			draw_circle(Vector2(x + 4.0, y + 2.0), r * 0.22, Color(0.16, 0.65, 0.72, 0.45))
+		elif kind == "debris": # a bumper, a wheel, a door and a bent panel
+			var s := float(hz.get("seed", 0.0))
+			_draw_part(Vector2(x, y + 10.0), s * 0.12 - 0.3, 2, Color("#b9c2d0"))
+			_draw_part(Vector2(x - 13.0, y - 7.0), s, 0, Color("#b9c2d0"))
+			_draw_part(Vector2(x + 9.0, y - 8.0), s * 0.7, 1, Color("#d9534a"))
+			_draw_part(Vector2(x + 16.0, y + 9.0), s * 1.7, 3, Color("#8b96a8"))
 		else:
 			_draw_pothole(Vector2(x, y), r, float(hz.get("seed", 0.0)))
+
+func _draw_parts() -> void:
+	for bit in parts:
+		_draw_part(Vector2(float(bit["x"]), float(bit["y"])), float(bit["rot"]), int(bit["kind"]), bit["col"])
+
+# 0 wheel, 1 door, 2 bumper, 3 torn panel
+func _draw_part(at: Vector2, rot: float, kind: int, paint: Color) -> void:
+	_set_world_transform(at, rot)
+	match kind:
+		0:
+			draw_circle(Vector2(2.0, 3.0), 6.5, Color(0, 0, 0, 0.25))
+			draw_circle(Vector2.ZERO, 6.5, Color("#10151f"))
+			draw_circle(Vector2.ZERO, 3.2, Color("#aab4c2"))
+			draw_circle(Vector2.ZERO, 1.2, Color("#10151f"))
+		1:
+			draw_rect(Rect2(-6.0, -8.0, 13.0, 19.0), Color(0, 0, 0, 0.22))
+			draw_rect(Rect2(-7.0, -10.0, 13.0, 19.0), Color("#10151f"))
+			draw_rect(Rect2(-5.5, -8.5, 10.0, 16.0), paint)
+			draw_rect(Rect2(-4.0, -7.0, 7.0, 6.0), Color("#1e293b"))
+		2:
+			draw_polyline(PackedVector2Array([Vector2(-15.0, 3.5), Vector2(-10.0, -1.0), Vector2(10.0, 0.0), Vector2(15.0, 5.0)]), Color("#10151f"), 7.5)
+			draw_polyline(PackedVector2Array([Vector2(-14.0, 2.5), Vector2(-10.0, -1.0), Vector2(10.0, 0.0), Vector2(14.0, 4.0)]), paint, 4.0)
+		_:
+			draw_colored_polygon(PackedVector2Array([Vector2(-8.0, -5.0), Vector2(3.0, -8.0), Vector2(9.0, -1.0), Vector2(4.0, 7.0), Vector2(-6.0, 5.0)]), Color("#10151f"))
+			draw_colored_polygon(PackedVector2Array([Vector2(-6.0, -4.0), Vector2(2.5, -6.0), Vector2(6.5, -1.0), Vector2(3.0, 5.0), Vector2(-4.5, 3.5)]), paint)
+	_set_world_transform()
 
 # A worn, round hole: crumbled edge, sloping wall, dark bottom, a few cracks and crumbs.
 func _draw_pothole(at: Vector2, r: float, s: float) -> void:
@@ -2550,6 +2746,9 @@ func _draw_traffic() -> void:
 		var braking_tc := float(tc.get("brake_flash", 0.0)) > 0.0 or enraged
 		_draw_car_shape(tx, ty, tw, th, bcol, tc["roof"], float(tc["spin"]), false, is_car_ev, str(tc.get("shape", "sedan")), false, lights_lit, braking_tc, bright_day_hl)
 
+		if tc.has("service"):
+			_draw_service_marks(tc)
+			continue
 		var max_hp := int(tc.get("max_hp", 1))
 		var hp := int(tc.get("hp", 1))
 		if max_hp > 1 and not bool(tc["wrecked"]):
@@ -2563,6 +2762,26 @@ func _draw_traffic() -> void:
 			var side_x := tx + float(tc["shift_dir"]) * (tw * 0.48)
 			draw_circle(Vector2(side_x, ty - th * 0.34), 3.6, Color("#facc15"))
 			draw_circle(Vector2(side_x, ty + th * 0.34), 3.6, Color("#facc15"))
+
+func _draw_service_marks(tc: Dictionary) -> void:
+	var w := float(tc["w"])
+	var alive := not bool(tc["wrecked"])
+	_set_world_transform(Vector2(float(tc["x"]), float(tc["y"])), float(tc["spin"]))
+	if str(tc["service"]) == "ambulance":
+		draw_rect(Rect2(-w * 0.5 + 1.0, -8.0, 4.0, 40.0), CORAL)
+		draw_rect(Rect2(w * 0.5 - 5.0, -8.0, 4.0, 40.0), CORAL)
+		draw_rect(Rect2(-3.5, 5.0, 7.0, 21.0), Color("#dc2626"))
+		draw_rect(Rect2(-10.5, 12.0, 21.0, 7.0), Color("#dc2626"))
+	else:
+		draw_rect(Rect2(-w * 0.5 + 1.0, -6.0, w - 2.0, 16.0), Color("#f8fafc"))
+		draw_rect(Rect2(-w * 0.5 + 6.0, -4.0, w - 12.0, 12.0), Color("#1f2f5c"))
+	var left := sin(wave_time * 16.0) > 0.0
+	draw_rect(Rect2(-13.0, -11.0, 26.0, 7.0), INK)
+	draw_rect(Rect2(-12.0, -10.0, 11.0, 5.0), Color("#ff3b3b") if left and alive else Color("#5c1f2a"))
+	draw_rect(Rect2(1.0, -10.0, 11.0, 5.0), Color("#4aa3ff") if not left and alive else Color("#1f3564"))
+	if alive:
+		draw_circle(Vector2(-7.0 if left else 7.0, -7.5), 13.0, Color(1.0, 0.25, 0.25, 0.26) if left else Color(0.3, 0.6, 1.0, 0.26))
+	_set_world_transform()
 
 func _draw_boss() -> void:
 	if not bool(boss.get("active", false)):
@@ -2834,7 +3053,7 @@ func _draw_damage_vignette() -> void:
 func _draw_telegraphs() -> void:
 	var vp := _vp()
 	for hz in hazards:
-		if str(hz.get("kind", "oil")) != "pothole":
+		if str(hz.get("kind", "oil")) == "oil":
 			continue
 		var sp := _world_to_screen(Vector2(float(hz["x"]), float(hz["y"])))
 		if sp.y < _hud_h() - 4.0 and sp.y > -200.0:
@@ -3027,35 +3246,44 @@ func _draw_button(id: String, rect: Rect2, label: String, bg: Color, fg := Color
 	var px := PixelFont.fit(label, font_size, rect.size.x - 20.0)
 	_say(Vector2(rect.position.x + 10.0, rect.position.y + (rect.size.y + 7.0 * px) * 0.5), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 20.0, font_size, fg)
 
+# One disc that fills up from the bottom. Full colour means ready.
 func _draw_nitro() -> void:
 	if state != State.PLAYING and state != State.COUNTDOWN and state != State.BOSS_INTRO:
 		return
 	var c := _nitro_center()
 	var ready_now := boost >= 25.0 or boosting
-	var hot := Color("#38d6e8") if _is_ev() else Color("#ff9a3d")
-	draw_circle(c + Vector2(0.0, 4.0), 48.0, Color(INK, 0.35))
-	draw_circle(c, 48.0, Color(INK, 0.82))
-	for i in 4:
-		var a0 := -PI * 0.5 + float(i) * TAU / 4.0 + 0.09
-		var full := clampf(boost / 25.0 - float(i), 0.0, 1.0)
-		draw_arc(c, 41.0, a0, a0 + TAU / 4.0 - 0.18, 12, Color(1, 1, 1, 0.16), 7.0)
-		if full > 0.02:
-			draw_arc(c, 41.0, a0, a0 + (TAU / 4.0 - 0.18) * full, 12, hot if full >= 1.0 or boosting else Color(hot, 0.55), 7.0)
-	draw_circle(c, 32.0, hot if ready_now else INK_SOFT)
-	var beat := 1.0 + (0.08 * sin(wave_time * 9.0) if ready_now else 0.0)
+	var r := 40.0
+	draw_circle(c + Vector2(0.0, 5.0), r + 5.0, Color(INK, 0.35))
+	draw_circle(c, r + 5.0, CREAM if ready_now else INK_SOFT)
+	draw_circle(c, r, INK)
+	var top := r - 2.0 * r * clampf(boost / 100.0, 0.0, 1.0) # height of the fill, from +r (empty) to -r (full)
+	if top < r - 1.0:
+		var half := acos(clampf(top / r, -1.0, 1.0))
+		var fill := PackedVector2Array()
+		for k in 25:
+			var a := PI * 0.5 - half + 2.0 * half * float(k) / 24.0
+			fill.append(c + Vector2.from_angle(a) * (r - 0.5))
+		draw_colored_polygon(fill, CORAL if boosting else (SUN if ready_now else SUN.darkened(0.45)))
 	var bolt := PackedVector2Array()
 	for p: Vector2 in [Vector2(5, -22), Vector2(-14, 4), Vector2(-2, 4), Vector2(-6, 22), Vector2(14, -5), Vector2(2, -5)]:
-		bolt.append(c + p * beat)
-	draw_colored_polygon(bolt, INK if ready_now else MIST)
+		bolt.append(c + p * 1.15)
+	draw_colored_polygon(bolt, CREAM)
+	bolt.append(bolt[0])
+	draw_polyline(bolt, INK, 3.0)
 
+# Every column has its own drop, which starts somewhere new each time, so no strings form.
 func _draw_rain() -> void:
 	if style_mode != "RAIN":
 		return
 	var vp := _vp()
-	for i in 34:
-		var x := fmod(float(i) * 97.0 + wave_time * 60.0, vp.x + 40.0) - _ox() - 20.0
-		var y := fmod(float(i) * 173.0 + wave_time * (620.0 + float(i % 5) * 60.0), vp.y + 60.0) - 30.0
-		draw_line(Vector2(x, y), Vector2(x - 3.0, y + 20.0), Color(0.88, 0.94, 1.0, 0.26), 1.6)
+	var columns := int(vp.x / 11.0)
+	var wide := (vp.x + 30.0) / float(columns)
+	for i in columns:
+		var t := wave_time * (0.72 + 0.16 * fposmod(float(i) * 0.381966, 1.0)) + float(i) * 0.618034
+		var turn := floorf(t)
+		var x := (float(i) + fposmod(sin(turn * 12.9898 + float(i) * 78.233) * 43758.5453, 1.0)) * wide - _ox()
+		var y := (t - turn) * (vp.y + 50.0) - 30.0
+		draw_line(Vector2(x, y), Vector2(x - 3.0, y + 20.0), Color(0.88, 0.94, 1.0, 0.28), 1.6)
 
 func _draw_stat_bars(x: float, y: float, vals: Array, col: Color) -> void:
 	for i in vals.size():

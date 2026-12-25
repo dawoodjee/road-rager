@@ -193,6 +193,79 @@ func test_rules() -> void:
 	ok(m.state == m.State.WIN and m.finish_roll <= 0.0 and m.result_time > 0.3, "the result card follows by itself")
 	ok(m.distance == kept and m.save.data["runs"] == saved, "the roll changes no result")
 	done(m)
+	# Knocked cars get hurt by what they land on, big ones one life at a time
+	m = game()
+	m.hazards.assign([{"kind": "pothole", "x": 200.0, "y": 300.0, "r": 19.0, "seed": 1.0}])
+	m._spawn_traffic_car(0.0, false)
+	var big: Dictionary = m.traffic[0]
+	big.merge({"x": 200.0, "target_x": 200.0, "y": 300.0, "hp": 3, "max_hp": 3, "heavy": true, "hothead": false, "spd": m.speed}, true)
+	m._drive_traffic(big, 0, DT)
+	ok(big["hp"] == 3 and m.hazards.size() == 1, "a car nobody touched drives over a pothole unharmed")
+	big["knocked"] = 1.0
+	m._drive_traffic(big, 0, DT)
+	ok(big["hp"] == 2 and m.hazards.is_empty(), "a knocked car loses a life in a pothole")
+	big.merge({"shunted_timer": 1.0, "vx": 900.0, "x": m.ROAD_RIGHT - 14.0}, true)
+	m._drive_traffic(big, 0, DT)
+	ok(big["hp"] == 1 and not big["wrecked"], "a big car survives one hit on the kerb")
+	m._damage_traffic(big, 1, "WALL KO")
+	ok(big["wrecked"] and m.traffic.has(big) and m.parts.size() >= 5, "a wreck stays on the road and sheds parts")
+	for i in 40:
+		m._shed_parts(200.0, 300.0, Color.RED, 5)
+	ok(m.parts.size() <= 48, "parts never pile up")
+	done(m)
+	# Police and ambulances
+	for who: String in ["ambulance", "police"]:
+		for side: float in [120.0, 420.0]:
+			m = game(4)
+			m.traffic.clear()
+			m.hazards.clear()
+			m.spawn_timer = 99.0
+			m.rear_spawn_timer = 99.0
+			m.hazard_timer = 99.0
+			m.player_x = side
+			m._spawn_service(who)
+			var car: Dictionary = m.traffic[0]
+			var hurt: float = m.hearts
+			for i in 60 * 10:
+				m.spawn_timer = 99.0
+				m.rear_spawn_timer = 99.0
+				m.hazard_timer = 99.0
+				m._process(DT)
+			ok(m.hearts == hurt and not m.traffic.has(car), "%s finds its own way past you (%.1f, %s)" % [who, hurt - m.hearts, "gone" if not m.traffic.has(car) else "at %d %d spd %d vs %d" % [car["x"], car["y"], car["spd"], m.speed]])
+			done(m)
+	m = game(4)
+	m.traffic.clear()
+	m._spawn_service("ambulance")
+	m.score = 900
+	m.traffic[0].merge({"x": m.player_x + 15.0, "target_x": m.player_x + 15.0, "y": m.player_y - 6.0, "spd": m.speed}, true)
+	var gone: int = m.takedowns
+	m._update_entities(DT, 0.0)
+	m._damage_traffic(m.traffic[0], 9, "X")
+	ok(m.score < 900 and m.score >= 0 and not m.traffic[0]["wrecked"] and m.takedowns == gone, "hitting an ambulance costs points and never wrecks it (%d)" % m.score)
+	# The beaten boss is still there
+	m.traffic.clear()
+	m.boss = {"active": true, "hp": 0.5, "max_hp": 5.0, "x": 200.0, "y": 300.0, "fsd": false, "is_ev": true}
+	m._damage_boss(1.0)
+	ok(m.traffic.size() == 1 and m.traffic[0]["wrecked"] and m.traffic[0].has_all(m.CAR_KEYS), "the beaten boss stays as a wreck")
+	steps(m, 4.0)
+	ok(m.repairs == 0, "and drives nobody mad")
+	done(m)
+	# Power-ups at the quarters
+	m = game(2)
+	m.hearts = 3.0
+	var seen: Array[String] = []
+	for share: float in [0.1, 0.26, 0.4, 0.51, 0.6]:
+		m.pickups.clear()
+		m.boss_at = 0.9
+		m.distance = m.stage_len * share
+		m.pickup_timer = 99.0
+		m.last_pickup_dist = m.distance
+		m._update_spawners(DT)
+		for pk: Dictionary in m.pickups:
+			seen.append("%s%d" % [pk["kind"], int(share * 100.0)])
+	ok(seen == ["view26", "repair51"], "power-ups come at the quarters: %s" % [seen])
+	done(m)
+
 	# Update notice: only a real, newer version from our own releases is believed
 	ok(Updates.newer("0.2.10.0", "0.2.9.9") and Updates.newer("1.0.0.0", "0.9.9.9"), "a newer version is newer")
 	for old: String in ["0.2.4.0", "0.2.3.9", "", "9", "9.9.9", "a.b.c.d", "9.9.9.-1", "9.9.9.9.9", "99999999999.0.0.0"]:
@@ -212,6 +285,8 @@ func test_rules() -> void:
 	# Sound panel
 	m = game()
 	m._go_home()
+	m.save.data.merge({"music_volume": 10, "effects_volume": 10}, true)
+	m._use_volumes()
 	m._open_sound()
 	var bar: Rect2 = m._slider_rect("music_volume")
 	var ox := Vector2(m._ox(), 0.0)
@@ -1198,6 +1273,9 @@ func test_break() -> void:
 		"half a boss": func(m): m.boss = {"active": true},
 		"boss nowhere": func(m): m._spawn_stage_boss(); m.boss["x"] = INF,
 		"empty hazard": func(m): m.hazards.append({}),
+		"empty part": func(m): m.parts.append({}),
+		"broken part": func(m): m.parts.append({"x": NAN, "y": 200.0}),
+		"odd service car": func(m): m.traffic.append({"service": "taxi", "x": 200.0, "y": 300.0}),
 		"half a pickup": func(m): m.pickups.append({"y": 100.0}),
 		"empty sparks": func(m): m.sparks.append({}); m.smoke_puffs.append({"y": 1.0}); m.popups.append({"y": 5.0}),
 		"half an ambulance": func(m): m.emergency_scenes.append({"y": 10.0}),
