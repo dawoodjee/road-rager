@@ -1,7 +1,7 @@
 extends RefCounted
 
 # What stands beside the road. Every stop has its own land, so no two roads look the same.
-# Only decoration: it never touches the race, and rolls main's `fx_rng`.
+# Decoration that rolls main's `fx_rng`.
 
 # How often each thing turns up, out of 100.
 const PROPS := {

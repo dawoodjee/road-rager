@@ -57,6 +57,8 @@ var save
 var sfx
 var duel # the other player, see duel.gd
 var scenery # what stands beside the road, see scenery.gd
+var verge_cd := 0.0 # since the last thing you drove into beside the road
+var _was_off := false
 var robots # robots, weapons and traps, see robots.gd
 
 var car_id := "volt_hatch"
@@ -1118,12 +1120,16 @@ func _step(delta: float) -> void:
 		speed_cap = minf(speed_cap, max_spd * 0.56)
 	if flat_tire_timer > 0.0:
 		speed_cap = minf(speed_cap, 124.0)
+	if off_road():
+		speed_cap = minf(speed_cap, max_spd * VERGE_PACE)
 
 	if boosting:
 		boost -= 32.0 * delta
 		speed_cap = (max_spd + 90.0) if flat_tire_timer <= 0.0 else 175.0
 		throttle = 1.0
 		braking_visual = false
+		if off_road():
+			speed_cap *= 0.75
 		if boost <= 0.0:
 			boost = 0.0
 			boosting = false
@@ -1156,11 +1162,12 @@ func _step(delta: float) -> void:
 	player_x += player_vx * delta
 	player_tilt = lerpf(player_tilt, clampf(player_vx / 480.0, -0.25, 0.25), minf(1.0, 12.0 * delta))
 
-	var min_x := ROAD_LEFT + PLAYER_W * 0.5 + 4.0
+	var min_x := left_limit()
 	var max_x := ROAD_RIGHT - PLAYER_W * 0.5 - 4.0
+	_drive_verge(delta)
 	if player_x < min_x:
 		player_x = min_x
-		if player_vx < -95.0:
+		if player_vx < -95.0 and not off_road():
 			_emit_sparks(player_x - PLAYER_W * 0.5, player_y, 5, Color("#fbbf24"))
 			speed = maxf(80.0, speed - 18.0)
 			_take_damage(0.2)
@@ -1222,6 +1229,67 @@ func _step(delta: float) -> void:
 		elif energy <= 0.0:
 			_begin_dying(false, "0% BATT" if is_ev else "NO FUEL")
 
+
+# ─── OFF THE ROAD ─────────────────────────────────────────────────────────────
+# Where the land beside the road is flat you can escape onto it. Slow, bumpy, and trees are hard.
+
+const VERGE := 30.0 # how far past the edge your car's middle can go
+const VERGE_PACE := 0.62
+const FLAT_LANDS: Array[String] = ["beach", "coconut", "white", "meadow", "hills", "forest", "lava", "desert"]
+const SOFT_PROPS: Array[String] = ["bush", "umbrella"]
+const ANIMALS: Array[String] = ["cow", "camel"] # they step aside
+
+func _verge_open() -> bool:
+	return not duel.versus and scenery.land(_style()) in FLAT_LANDS
+
+func left_limit() -> float:
+	return ROAD_LEFT - VERGE if _verge_open() else ROAD_LEFT + PLAYER_W * 0.5 + 4.0
+
+func off_road() -> bool:
+	return player_x < ROAD_LEFT + 6.0
+
+func _drive_verge(delta: float) -> void:
+	verge_cd = maxf(0.0, verge_cd - delta)
+	if not off_road():
+		_was_off = false
+		return
+	var blocked := not _verge_open() # the land changed under you
+	for es: Dictionary in emergency_scenes: # an ambulance at work
+		blocked = blocked or (float(es["y"]) > player_y - 330.0 and float(es["y"]) < player_y + 110.0)
+	if blocked:
+		player_vx = maxf(player_vx, 60.0)
+		player_x = minf(player_x + 620.0 * delta, ROAD_LEFT + PLAYER_W * 0.5 + 4.0)
+		return
+	if not _was_off:
+		_was_off = true
+		sfx.play_shunt()
+		Input.vibrate_handheld(35)
+		_add_popup(player_x + 60.0, player_y - 60.0, "OFF ROAD", CREAM, false)
+	shake = maxf(shake, 2.0)
+	for side: float in [-11.0, 11.0]:
+		skid_marks.append({"x": player_x + side, "y": player_y + 26.0, "life": 0.5, "col": Color(_style()["sand_wet"], 0.7)})
+	for item: Dictionary in roadside_items:
+		var ix := ROAD_LEFT - 7.0 if str(item["kind"]) == "streetlight" else ROAD_LEFT - 14.0 - float(item["offset"])
+		if str(item["kind"]) in ANIMALS:
+			if absf(float(item["y"]) - player_y) < 260.0:
+				item["offset"] = move_toward(float(item["offset"]), maxf(float(item["offset"]), 78.0), 190.0 * delta)
+			continue
+		if absf(float(item["y"]) - player_y) > 36.0 or absf(ix - player_x) > PLAYER_W * 0.4 + 7.0 * float(item["scale"]):
+			continue
+		if verge_cd > 0.0 or invuln_timer > 0.0:
+			continue
+		verge_cd = 0.6
+		if str(item["kind"]) in SOFT_PROPS:
+			speed = maxf(80.0, speed - 12.0)
+			_shed_parts(ix, float(item["y"]), _style()["palm_leaf"], 2)
+			return
+		_emit_sparks(ix, float(item["y"]), 10, SUN)
+		sfx.play_crash()
+		shake = maxf(shake, 8.0)
+		speed = maxf(80.0, speed * 0.6)
+		player_vx = 300.0
+		_take_damage(0.4)
+		return
 
 func _process_dying(delta: float) -> void:
 	dying_timer -= delta
@@ -2327,7 +2395,7 @@ func _part_from_player(tc: Dictionary, delta: float) -> bool:
 		_bulldoze(tc, player_x, player_y, hw, hh, delta)
 		return true
 	var side := _side_of(float(tc["x"]), player_x)
-	var lo := ROAD_LEFT + PLAYER_W * 0.5 + 4.0
+	var lo := left_limit()
 	var hi := ROAD_RIGHT - PLAYER_W * 0.5 - 4.0
 	if bool(tc.get("mirror", false)):
 		player_x = clampf(player_x - side * minf(px, 420.0 * delta), lo, hi)
@@ -2388,7 +2456,7 @@ func _part_boss() -> bool:
 	var side := _side_of(float(boss["x"]), player_x)
 	if px < py:
 		boss["x"] = _road_clamp(float(boss["x"]) + side * px * 0.5, float(boss["w"]))
-		player_x = clampf(float(boss["x"]) - side * hw, ROAD_LEFT + PLAYER_W * 0.5 + 4.0, ROAD_RIGHT - PLAYER_W * 0.5 - 4.0)
+		player_x = clampf(float(boss["x"]) - side * hw, left_limit(), ROAD_RIGHT - PLAYER_W * 0.5 - 4.0)
 		boss["x"] = player_x + side * hw
 		if float(boss["x"]) == _road_clamp(float(boss["x"]), float(boss["w"])):
 			return true

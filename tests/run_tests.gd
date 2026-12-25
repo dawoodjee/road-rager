@@ -41,6 +41,7 @@ func _initialize() -> void:
 		"knockout": test_knockout()
 		"bosses": test_bosses()
 		"missile": test_missile()
+		"verge": test_verge()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -790,7 +791,7 @@ func test_abuse() -> void:
 				22, 23: m.robots.fire()
 				24: if r.randf() < 0.1 and m.state == m.State.PLAYING: m.robots.spawn("police" if r.randf() < 0.5 else "cleaner")
 			m._process(dt)
-			if not (is_finite(m.player_x) and is_finite(m.speed) and is_finite(m.score) and m.player_x > 60.0 and m.player_x < 480.0 and m.hearts >= 0.0 and m.hearts <= 5.0 and m.energy >= 0.0 and m.energy <= 100.0 and m.boost >= 0.0 and m.boost <= 100.0 and m.speed >= 0.0 and m.speed < 500.0):
+			if not (is_finite(m.player_x) and is_finite(m.speed) and is_finite(m.score) and m.player_x >= m.ROAD_LEFT - m.VERGE - 0.1 and m.player_x < 480.0 and m.hearts >= 0.0 and m.hearts <= 5.0 and m.energy >= 0.0 and m.energy <= 100.0 and m.boost >= 0.0 and m.boost <= 100.0 and m.speed >= 0.0 and m.speed < 500.0):
 				ok(false, "seed %d frame %d: impossible state x=%s speed=%s hearts=%s" % [id, i, m.player_x, m.speed, m.hearts])
 				break
 			if m.robots.shots.size() > 60 or m.robots.traps.size() > 60 or m.robots.robots.size() > 20 or m.traffic.size() > 8 or m.sparks.size() > 400 or m.smoke_puffs.size() > 300 or m.skid_marks.size() > 500 or m.pickups.size() > 8:
@@ -2034,3 +2035,61 @@ func test_missile() -> void:
 			ok(front.duel.incoming.is_empty() and front.duel.link == null and front.repairs == 0, "%s: gone with the friend" % name)
 			for m in g:
 				done(m)
+
+# Off the road: open on flat land only, slower, trees hurt, animals and ambulances are safe.
+func test_verge() -> void:
+	var push := func(m: Node, secs: float) -> void:
+		for i in int(secs * 60.0):
+			m.traffic.clear()
+			m.hazards.clear()
+			m.robots.plan.clear()
+			m.spawn_timer = 99.0
+			m.rear_spawn_timer = 99.0
+			m.energy = 100.0
+			m.player_vx = -300.0
+			m._process(DT)
+	for style: String in GD.STYLES:
+		var m := game(5)
+		m.level_rules = {}
+		m.style_mode = style
+		m.roadside_items.clear()
+		m.boss_intro_done = true
+		m.boss_spawned = true
+		m.next_service_dist = INF
+		var land: String = m.scenery.land(m._style())
+		push.call(m, 2.0)
+		var flat: bool = land in m.FLAT_LANDS
+		ok(m.off_road() == flat, "%s (%s): %s" % [style, land, "you can leave the road" if flat else "there is a wall"])
+		ok(m.player_x >= m.left_limit() - 0.1, "%s: never past the edge" % style)
+		if flat:
+			ok(m.hearts == 5.0 or m.hearts == m.MAX_HEARTS, "%s: leaving the road is free (%.1f)" % [style, m.hearts])
+			push.call(m, 2.0)
+			ok(m.speed < m._current_car()["max_speed"] * 0.7, "%s: slower off the road (%.0f)" % [style, m.speed])
+			# A tree is hard, a cow steps aside
+			for kind: String in ["palm", "cow", "bush"]:
+				var before: float = m.hearts
+				m.invuln_timer = 0.0
+				m.verge_cd = 0.0
+				m.roadside_items = [{"y": m.player_y - 250.0, "kind": kind, "offset": 14.0, "scale": 1.0, "fronds": 6, "lean": 0.0, "rot": 0.0, "color": Color.RED}]
+				push.call(m, 0.9)
+				ok(absf(before - m.hearts - (0.4 if kind == "palm" else 0.0)) < 0.01, "%s: %s costs %.2f" % [style, kind, before - m.hearts])
+				m.roadside_items.clear()
+				push.call(m, 1.5)
+			# An ambulance at work: you are steered back before you reach it
+			var es := {"y": m.player_y - 700.0, "smoke_t": 0.0, "seed": 0.0, "crash_col": Color.RED, "is_ambulance": true}
+			m.emergency_scenes = [es]
+			var closest := INF
+			for i in 200:
+				push.call(m, 0.02)
+				if not m.emergency_scenes.is_empty() and absf(es["y"] - m.player_y) < 100.0:
+					closest = minf(closest, m.player_x)
+			ok(is_finite(closest) and closest > m.ROAD_LEFT - 6.0, "%s: steered clear of the ambulance (%.0f)" % [style, closest])
+		ok(m.repairs == 0, "%s: nothing breaks" % style)
+		m.queue_redraw()
+		done(m)
+	# With a friend the edge is still an edge
+	var g := duelists(FakeLink.pair(4, 0.0, 0.0, 0.0))
+	both(g, 4.0, false)
+	ok(g[0].left_limit() > g[0].ROAD_LEFT, "two players stay on the road")
+	for m in g:
+		done(m)
