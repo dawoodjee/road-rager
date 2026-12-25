@@ -38,6 +38,7 @@ func _initialize() -> void:
 		"break": await test_break()
 		"audience": test_audience()
 		"endless": test_endless()
+		"knockout": test_knockout()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -1687,3 +1688,95 @@ func test_endless() -> void:
 	m._start_run(5)
 	ok(not m.endless and m.stage_len == GD.LEVELS[1]["length"] and m.style_mode == GD.LEVELS[1]["look"], "and a normal race is normal")
 	done(m)
+
+# Two players, no finish line: the last one driving wins.
+func test_knockout() -> void:
+	var net: Array = NETS[shard % 4]
+	var secs := 0.0
+	var km := 0.0
+	for n in 4:
+		var links := FakeLink.pair(n + 21, net[1], net[2], net[3])
+		var g := duelists(links, n / 2)
+		g[n % 2].duel.want_knockout = true # one of the two is enough
+		g[n % 2].duel._hello()
+		seed(shard * 100 + n)
+		both(g, 4.0, false)
+		ok(g[0].duel.knockout and g[1].duel.knockout and g[0].endless and g[1].endless, "%s %d: both drive a knockout" % [net[0], n])
+		ok(str(g[0].duel.track) == str(g[1].duel.track) and g[0].duel.track.size() > 200, "%s %d: same long road" % [net[0], n])
+		var r := RandomNumberGenerator.new()
+		r.seed = n
+		var lanes := [1, 2]
+		var t := 0
+		var alive := true
+		var gates := 0
+		while t < 60 * 700 and (g[0].duel.verdict == "" or g[1].duel.verdict == ""):
+			for i in 2:
+				var m: Node = g[i]
+				if m.state == m.State.PLAYING:
+					if t % 28 == 0:
+						lanes[i] = pick_lane(m) if r.randf() < 0.8 else r.randi_range(0, 3)
+					steer(m, lanes[i])
+				m._process(DT)
+				gates = maxi(gates, m.leg)
+				if alive and not sane(m):
+					alive = false
+					ok(false, "%s %d: impossible state" % [net[0], n])
+			t += 1
+		var v := [g[0].duel.verdict, g[1].duel.verdict]
+		ok(v == ["WIN", "LOSE"] or v == ["LOSE", "WIN"], "%s %d: both agree who is left, got %s after %d s" % [net[0], n, v, t / 60])
+		var loser: int = 0 if v[0] == "LOSE" else 1
+		ok(g[loser].state == g[loser].State.EMPTY and g[1 - loser].state == g[1 - loser].State.WIN, "%s %d: one is out, one wins" % [net[0], n])
+		ok(g[0].repairs == 0 and g[1].repairs == 0, "%s %d: nothing broke" % [net[0], n])
+		ok(int(g[0].save.data["best_endless_m"]) == 0 and int(g[0].save.data["best_score"]) == 0, "%s %d: solo bests untouched" % [net[0], n])
+		secs += t * DT
+		km += g[1 - loser].distance / 1000.0
+		# Rematch, still a knockout
+		g[0].duel.again()
+		g[1].duel.again()
+		both(g, 4.0)
+		ok(g[0].duel.knockout and g[1].duel.knockout and g[0].duel.verdict == "" and g[0].leg == 0 and g[0].distance > 1.0 and g[1].distance > 1.0, "%s %d: rematch runs" % [net[0], n])
+		for m in g:
+			done(m)
+	print("BOT knockout %s: %.0f s and %.1f km on average" % [net[0], secs / 4.0, km / 4.0])
+	ok(secs / 4.0 > 60.0 and secs / 4.0 < 420.0, "%s: neither over at once nor for ever" % net[0])
+
+	# Gates: the metres run on, both see the same new road
+	var g := duelists(FakeLink.pair(31, net[1], net[2], 0.0))
+	g[0].duel.want_knockout = true
+	g[0].duel._hello()
+	both(g, 4.0, false)
+	for m in g:
+		m.distance = GD.LEG - 20.0
+		m.invuln_timer = 9.0
+		m.duel._track_i = 9999
+	both(g, 1.5, false)
+	ok(g[0].leg == 1 and g[1].leg == 1 and g[0].distance > GD.LEG and g[0].style_mode == g[1].style_mode and g[0].style_mode == GD.LEVELS[GD.QUALIFIERS + 1]["look"], "%s: both drive on to the same road" % net[0])
+	ok(g[0].leg_share(g[0].distance) < 0.1, "the bar starts again")
+	# Both crash in the same moment: they still agree
+	for m in g:
+		m.invuln_timer = 0.0
+		m.hearts = 0.1
+		m._take_damage(1.0)
+	both(g, 6.0, false)
+	var v := [g[0].duel.verdict, g[1].duel.verdict]
+	ok(v == ["WIN", "LOSE"] or v == ["LOSE", "WIN"], "%s: crashing together still has one winner, got %s" % [net[0], v])
+	for m in g:
+		done(m)
+	# The friend leaves: you may drive on, and then it just ends
+	g = duelists(FakeLink.pair(32, net[1], net[2], 0.0))
+	g[0].duel.want_knockout = true
+	g[0].duel._hello()
+	both(g, 4.0, false)
+	g[1]._go_home()
+	both([g[0]], 12.0)
+	ok(g[0].duel.link == null and g[0].duel.verdict == "", "%s: driving on alone" % net[0])
+	g[0].invuln_timer = 0.0
+	g[0].energy = 0.0
+	both([g[0]], 5.0, false)
+	ok(g[0].state == g[0].State.EMPTY and g[0].duel.verdict == "ALONE", "%s: and out alone, got %s" % [net[0], g[0].duel.verdict])
+	g[0]._go_home()
+	g[0]._start_run(3)
+	steps(g[0], 1.0)
+	ok(not g[0].duel.knockout and not g[0].endless and g[0].state == g[0].State.PLAYING, "solo works afterwards")
+	for m in g:
+		done(m)

@@ -18,7 +18,7 @@ const LobbyUI := preload("res://scripts/lobby_ui.gd")
 
 const SITE := "example.com/games/rager/play" # the playable web game. The landing page is one step up, at /games/rager.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
-const PROTOCOL := 2
+const PROTOCOL := 3
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.
 const CATCH_UP := 16.0 # most extra speed for the player behind
 
@@ -28,6 +28,7 @@ const SILENCE_LIMIT := 10.0
 const GO_DELAY := 1.5
 const MEET_TIME := 1.4
 const MAX_CARS := 10
+const LONG_ROAD := 60000.0 # a knockout never gets this far
 const CAR_BYTES := 32
 const STATE_BYTES := 32
 
@@ -47,7 +48,10 @@ var rival_car := 0
 
 var versus := false # this race uses two-player rules, even after the other player left
 var clock := 0.0 # seconds since GO, never stops
-var my_finish := 0.0
+var my_finish := 0.0 # when I crossed the line, or in a knockout when I was out
+var want_knockout := false # the choice on my lobby screen
+var rival_wants := false
+var knockout := false # no finish line: the last one driving wins
 var verdict := "" # "", WIN, LOSE or ALONE
 var my_ready := false
 var rival_ready := false
@@ -128,7 +132,9 @@ func _open_online(code := "") -> void:
 
 func tap(id: String) -> void:
 	notice = ""
-	if id == "vs_wifi":
+	if id == "vs_mode":
+		want_knockout = not want_knockout
+	elif id == "vs_wifi":
 		_open_wifi()
 	elif id == "vs_online":
 		phase = Phase.ONLINE
@@ -158,6 +164,8 @@ func leave() -> void:
 	phase = Phase.OFF
 	notice = ""
 	versus = false
+	knockout = false
+	rival_wants = false
 	_hello_seen = false
 	my_ready = false
 	rival_ready = false
@@ -257,12 +265,16 @@ func _send_start() -> void:
 	var b := _msg(Msg.START)
 	b.put_u32(race_seed)
 	b.put_float(clampf(GO_DELAY - _rtt * 0.5, 0.6, GO_DELAY))
+	b.put_u8(1 if want_knockout or rival_wants else 0)
 	link.send(b.data_array)
-	begin(race_seed, GO_DELAY)
+	begin(race_seed, GO_DELAY, want_knockout or rival_wants)
 
-func begin(race_seed: int, delay: float) -> void:
+func begin(race_seed: int, delay: float, last_one := false) -> void:
 	m._start_run(race_seed * 2 + (0 if link.is_host else 1), true) # own traffic differs, the road does not
 	versus = true
+	knockout = last_one
+	if knockout:
+		m.start_knockout()
 	phase = Phase.RACE
 	clock = -delay
 	my_finish = 0.0
@@ -288,18 +300,25 @@ func _build_track(race_seed: int) -> void:
 	r.seed = race_seed
 	track.clear()
 	_track_i = 0
+	var length := LONG_ROAD if knockout else GameData.STAGE_COAST_DISTANCE
 	var at := 260.0
-	while at < GameData.STAGE_COAST_DISTANCE:
+	while at < length:
 		var kind := "oil" if r.randf() < 0.7 else "pothole"
 		track.append({"at": at, "kind": kind, "x": m._lane_center(r.randi_range(0, 3)) + r.randf_range(-10.0, 10.0), "seed": r.randf_range(0.0, TAU)})
-		at += r.randf_range(230.0, 340.0)
+		at += r.randf_range(230.0, 340.0) * (1.0 - 0.45 * _worn(at))
 	at = 330.0
-	while at < GameData.STAGE_COAST_DISTANCE:
+	while at < length:
 		track.append({"at": at, "kind": "energy", "x": m._lane_center(r.randi_range(0, 3)), "seed": 0.0})
-		at += r.randf_range(300.0, 400.0)
-	for share: float in [0.2, 0.36, 0.52, 0.68, 0.84]:
+		at += r.randf_range(300.0, 400.0) * (1.0 + 0.8 * _worn(at))
+	var share := 0.2
+	while share * GameData.STAGE_COAST_DISTANCE < length and share < (2.0 if knockout else 0.9): # nothing mends you after 15 km
 		track.append({"at": share * GameData.STAGE_COAST_DISTANCE, "kind": "view" if r.randf() < 0.5 else "repair", "x": m._lane_center(r.randi_range(0, 3)), "seed": 0.0})
+		share += 0.16
 	track.sort_custom(func(a, b): return a["at"] < b["at"])
+
+# A knockout gets harder the further you are: 0 at the start, 1 after 15 km.
+func _worn(at: float) -> float:
+	return clampf(at / 15000.0, 0.0, 1.0) if knockout else 0.0
 
 func road_y(at: float) -> float:
 	return m.player_y - (at - m.distance - m.roll_dist) * PX
@@ -317,9 +336,9 @@ func top_speed() -> float:
 
 # Replaces the solo spawners. Same feel, but only one of us fills any stretch of road.
 func update_spawners(delta: float) -> void:
-	var progress := clampf(m.distance / GameData.STAGE_COAST_DISTANCE, 0.0, 1.0)
+	var progress := lerpf(0.1, 1.3, _worn(m.distance)) if knockout else clampf(m.distance / GameData.STAGE_COAST_DISTANCE, 0.0, 1.0)
 	var wb: Rect2 = m._world_bounds()
-	if progress >= 0.8 and not _final_music:
+	if progress >= 0.8 and not _final_music and not knockout:
 		_final_music = true
 		m.sfx.set_music(m.SoundFX.MusicMode.BOSS_FIGHT)
 
@@ -327,7 +346,7 @@ func update_spawners(delta: float) -> void:
 	while _track_i < track.size() and float(track[_track_i]["at"]) <= ahead:
 		_place(track[_track_i])
 		_track_i += 1
-	if m.energy < 14.0 and m.pickups.is_empty() and m.distance - m.last_pickup_dist > 360.0:
+	if m.energy < 14.0 and _worn(m.distance) < 0.6 and m.pickups.is_empty() and m.distance - m.last_pickup_dist > 360.0:
 		m.last_pickup_dist = m.distance
 		m._spawn_pickup("energy")
 
@@ -337,7 +356,7 @@ func update_spawners(delta: float) -> void:
 
 	var gap := 0.0 if rival.is_empty() else rival_at() - float(m.distance)
 	var leading: bool = rival.is_empty() or gap < 0.0 or (gap == 0.0 and link != null and link.is_host)
-	var max_cars := 3 if progress < 0.45 else 4
+	var max_cars := 3 if progress < 0.45 else (4 if progress < 1.0 else 5)
 	m.spawn_timer -= delta
 	if m.spawn_timer <= 0.0 and m.traffic.size() < max_cars:
 		if leading or not _rival_sees(ahead):
@@ -530,6 +549,10 @@ func respawn() -> void:
 	m.fail_reason = ""
 	m.sfx.set_music(m.SoundFX.MusicMode.BOSS_FIGHT if _final_music else m.SoundFX.MusicMode.SCENIC)
 
+# In a knockout there is no second chance.
+func out() -> void:
+	m._finish_run(false, m.fail_reason)
+
 func finished() -> void:
 	my_finish = maxf(0.001, clock)
 	shed_traffic()
@@ -537,21 +560,32 @@ func finished() -> void:
 		_send_state()
 	_judge()
 
-# Both games compare the same two finish times, so they always agree.
+# Both games compare the same two times, so they always agree.
 func _judge() -> void:
-	if verdict != "" or my_finish <= 0.0:
+	if verdict != "":
+		return
+	var theirs := 0.0 if rival.is_empty() else float(rival["finish"])
+	if my_finish <= 0.0:
+		# Still driving while the other one is out. If I am crashing right now, wait: I was out later, so I win anyway.
+		if knockout and theirs > 0.0 and clock > theirs and m.state != m.State.DYING:
+			_decide("WIN")
+			m._finish_run(true)
 		return
 	if link == null:
-		verdict = "ALONE"
+		_decide("ALONE")
 	elif rival.is_empty():
 		return
-	elif float(rival["finish"]) > 0.0:
-		var theirs := float(rival["finish"])
-		verdict = "WIN" if my_finish < theirs or (my_finish == theirs and link.is_host) else "LOSE"
-	elif float(rival["t"]) > my_finish:
-		verdict = "WIN"
-	else:
-		return
+	elif theirs > 0.0:
+		var first := my_finish < theirs
+		if my_finish == theirs:
+			_decide("WIN" if link.is_host else "LOSE")
+		else:
+			_decide("WIN" if first != knockout else "LOSE")
+	elif float(rival["t"]) > my_finish: # they are still driving
+		_decide("LOSE" if knockout else "WIN")
+
+func _decide(what: String) -> void:
+	verdict = what
 	m.stars[1] = verdict == "WIN"
 	if verdict != "ALONE":
 		m.save.data["duels"] = int(m.save.data["duels"]) + 1
@@ -579,12 +613,13 @@ func _hello() -> void:
 	b.put_u8(PROTOCOL)
 	b.put_u32(my_id)
 	b.put_u8(car_index())
+	b.put_u8(1 if want_knockout else 0)
 	link.send(b.data_array)
 
 func _send_state() -> void:
 	_seq += 1
 	var b := _msg(Msg.STATE)
-	var halted: bool = m.state == m.State.PAUSED or m.state == m.State.COUNTDOWN or m.state == m.State.WIN
+	var halted: bool = m.state == m.State.PAUSED or m.state == m.State.COUNTDOWN or m.state == m.State.WIN or m.state == m.State.EMPTY
 	b.put_u32(_seq)
 	b.put_float(clock)
 	b.put_float(m.distance)
@@ -624,7 +659,7 @@ func _put_car(b: StreamPeerBuffer, tc: Dictionary, at: float) -> void:
 # Returns an empty dictionary for anything that could not be a real car.
 func _get_car(b: StreamPeerBuffer) -> Dictionary:
 	var c := {"id": b.get_u32(), "own": b.get_u8(), "at": b.get_float(), "x": b.get_float(), "vx": b.get_float(), "spd": b.get_float(), "spin": b.get_float(), "target_x": b.get_float(), "arch": b.get_u8(), "flags": b.get_u8(), "hp": b.get_u8()}
-	if not (_sane(c["at"], -500.0, 20000.0) and _sane(c["x"], 0.0, 540.0) and _sane(c["vx"], -900.0, 900.0) and _sane(c["spd"], -200.0, 600.0) and _sane(c["spin"], -1000.0, 1000.0) and _sane(c["target_x"], 0.0, 540.0)):
+	if not (_sane(c["at"], -500.0, LONG_ROAD + 20000.0) and _sane(c["x"], 0.0, 540.0) and _sane(c["vx"], -900.0, 900.0) and _sane(c["spd"], -200.0, 600.0) and _sane(c["spin"], -1000.0, 1000.0) and _sane(c["target_x"], 0.0, 540.0)):
 		return {}
 	if int(c["arch"]) >= GameData.TRAFFIC_ARCHETYPES.size() or int(c["hp"]) > 9:
 		return {}
@@ -639,19 +674,20 @@ func _receive(bytes: PackedByteArray) -> void:
 	var kind := b.get_u8()
 	var size := bytes.size()
 	if kind == Msg.HELLO and size >= 2:
-		if b.get_u8() != PROTOCOL or size != 7:
+		if b.get_u8() != PROTOCOL or size != 8:
 			_lost("UPDATE BOTH GAMES")
 			return
 		rival_id = b.get_u32()
 		rival_car = clampi(b.get_u8(), 0, 1)
+		rival_wants = b.get_u8() == 1
 		_hello_seen = true
 	elif not _hello_seen:
 		return
-	elif kind == Msg.START and size == 9 and not link.is_host and my_ready:
+	elif kind == Msg.START and size == 10 and not link.is_host and my_ready:
 		var race_seed := b.get_u32() & 0x7fffffff
 		var delay := b.get_float()
 		if _sane(delay, 0.0, 5.0):
-			begin(race_seed, maxf(0.3, delay))
+			begin(race_seed, maxf(0.3, delay), b.get_u8() == 1)
 	elif kind == Msg.STATE and size >= STATE_BYTES and versus:
 		_got_state(b, size)
 	elif kind == Msg.SHOVE and size == 3 and versus:
@@ -704,7 +740,7 @@ func _got_state(b: StreamPeerBuffer, size: int) -> void:
 	var count := b.get_u8()
 	if count > MAX_CARS or size != STATE_BYTES + count * CAR_BYTES:
 		return
-	if not (_sane(t, -10.0, 100000.0) and _sane(d, 0.0, 9000.0) and _sane(x, 0.0, 540.0) and _sane(spd, 0.0, 600.0) and _sane(vx, -900.0, 900.0) and _sane(fin, 0.0, 100000.0)):
+	if not (_sane(t, -10.0, 100000.0) and _sane(d, 0.0, LONG_ROAD + 9000.0) and _sane(x, 0.0, 540.0) and _sane(spd, 0.0, 600.0) and _sane(vx, -900.0, 900.0) and _sane(fin, 0.0, 100000.0)):
 		return
 	if not rival.is_empty() and seq <= int(rival["seq"]):
 		return # arrived late
@@ -765,7 +801,7 @@ func _got_car(c: Dictionary, t: float) -> void:
 func _got_given(c: Dictionary) -> void:
 	var tc := _find_car(int(c["id"]))
 	if tc.is_empty():
-		if m.traffic.size() >= 8 or m.state == m.State.WIN:
+		if m.traffic.size() >= 8 or m.state == m.State.WIN or m.state == m.State.EMPTY:
 			return
 		tc = _make_car(c)
 		tc["y"] = road_y(float(c["at"]))
@@ -824,10 +860,10 @@ func draw_progress(bx: float, top: float, bot: float) -> void:
 	if not versus or rival.is_empty():
 		return
 	var at := rival_at()
-	var y := lerpf(bot, top + 14.0, clampf(at / GameData.STAGE_COAST_DISTANCE, 0.0, 1.0))
+	var y := lerpf(bot, top + 14.0, clampf(m.leg_share(at), 0.0, 1.0))
 	m.draw_rect(Rect2(bx - 3.8, y - 6.0, 7.6, 12.0), RIVAL_COLORS[rival_car])
 	var gap := int(at - m.distance)
-	if absi(gap) >= 60 and float(rival["finish"]) <= 0.0 and m.state != m.State.WIN: # off screen
+	if absi(gap) >= 60 and float(rival["finish"]) <= 0.0 and m.state != m.State.WIN and m.state != m.State.EMPTY: # off screen
 		var up := gap > 0
 		var tip := Vector2(W_MID, m._hud_h() + 72.0 if up else m._vp().y - 34.0)
 		var d := -1.0 if up else 1.0
@@ -839,8 +875,8 @@ const W_MID := 270.0
 func result_title() -> String:
 	match verdict:
 		"WIN": return "YOU WIN!"
-		"LOSE": return "2ND"
-		"ALONE": return "FINISH!"
+		"LOSE": return "OUT!" if knockout else "2ND"
+		"ALONE": return "OUT!" if knockout else "FINISH!"
 	return "PHOTO..."
 
 func draw_lobby() -> void:

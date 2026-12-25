@@ -32,13 +32,16 @@ static func draw(d, m) -> void:
 			car(m, W * 0.5, top + 150.0, mine, my_col, 0.0)
 			m._draw_button("vs_wifi", Rect2(70.0, top + 230.0, 400.0, 80.0), "SAME WI-FI", green, Color("#fff3d6"), light, 26)
 			m._draw_button("vs_online", Rect2(70.0, top + 330.0, 400.0, 80.0), "ONLINE", m.TEAL, Color("#fff3d6"), Color("#93c5fd"), 26)
+			_mode(d, m, top)
 		d.Phase.WIFI:
 			_draw_wifi(d, m, top, mine, my_col)
+			_mode(d, m, top)
 		d.Phase.ONLINE:
 			text(m, top + 62.0, "ONLINE", 34, Color("#fff3d6"))
 			car(m, W * 0.5, top + 150.0, mine, my_col, 0.0)
 			m._draw_button("vs_new", Rect2(70.0, top + 230.0, 400.0, 80.0), "GET A CODE", green, Color("#fff3d6"), light, 26)
 			m._draw_button("vs_type", Rect2(70.0, top + 330.0, 400.0, 80.0), "TYPE A CODE", DARK, Color("#fff3d6"), EDGE, 26)
+			_mode(d, m, top)
 		d.Phase.CODE:
 			text(m, top + 62.0, "ROOM", 34, Color("#fff3d6"))
 			var code: String = d.link.code if d.link is NetRelay else ""
@@ -57,6 +60,7 @@ static func draw(d, m) -> void:
 			car(m, 170.0 - slide, top + 240.0, mine, my_col, -0.1)
 			car(m, 370.0 + slide, top + 240.0, d.rival_car, d.RIVAL_COLORS[d.rival_car], 0.1)
 			text(m, top + 252.0, "VS", 40, m.SUN)
+			text(m, top + 400.0, "LAST ONE DRIVING WINS" if d.want_knockout or d.rival_wants else "FIRST TO THE FINISH", 20, m.SUN)
 			m._say(Vector2(90.0, top + 320.0), d.nick(d.my_id, mine), HORIZONTAL_ALIGNMENT_CENTER, 160.0, 18, Color("#fff3d6"))
 			m._say(Vector2(290.0, top + 320.0), d.nick(d.rival_id, d.rival_car), HORIZONTAL_ALIGNMENT_CENTER, 160.0, 18, Color("#fff3d6"))
 	var note: String = d.notice
@@ -65,6 +69,10 @@ static func draw(d, m) -> void:
 	if note != "":
 		text(m, top + 492.0, note, 17, m.SUN)
 	m._draw_button("menu", Rect2(150.0, top + 508.0, 240.0, 52.0), "HOME", DARK, Color("#fff3d6"), Color("#64748b"), 17)
+
+# Tap to switch. If either of you wants LAST ONE, that is what you drive.
+static func _mode(d, m, top: float) -> void:
+	m._draw_button("vs_mode", Rect2(70.0, top + 422.0, 400.0, 50.0), "MODE: LAST ONE" if d.want_knockout else "MODE: RACE", DARK, m.SUN, EDGE, 20)
 
 static func _draw_wifi(d, m, top: float, mine: int, my_col: Color) -> void:
 	text(m, top + 58.0, "SAME WI-FI", 32, Color("#fff3d6"))
@@ -81,7 +89,7 @@ static func _draw_wifi(d, m, top: float, mine: int, my_col: Color) -> void:
 		return
 	var i := 0
 	for id in found:
-		if i >= 3:
+		if i >= 2:
 			break
 		var y := top + 236.0 + float(i) * 78.0
 		var idx := int(found[id]["car"])

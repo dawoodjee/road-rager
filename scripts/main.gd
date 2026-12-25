@@ -337,7 +337,7 @@ func bend_at(y: float) -> float:
 	if state == State.TITLE or state == State.LOBBY or state == State.MAP:
 		return 0.0
 	var b: Array = _road()["bends"]
-	var ease_in := smoothstep(0.0, 260.0, distance) * smoothstep(0.0, 260.0, stage_len - distance)
+	var ease_in := smoothstep(0.0, 260.0, distance - (stage_len - GameData.LEG if duel.knockout else 0.0)) * smoothstep(0.0, 260.0, stage_len - distance)
 	var wy := y - coast_phase
 	return ease_in * (float(b[0]) * sin(wy * TAU / float(b[1])) + float(b[2]) * sin(wy * TAU / float(b[3]) + 1.0))
 
@@ -421,17 +421,31 @@ func _endless_rules() -> Dictionary:
 	rules.merge({"length": GameData.LEG, "heat": [start, minf(start + 0.25, 1.4)], "boss": minf(2.0 + 0.5 * float(leg), 6.0), "cars": mini(int(leg / 3.0), 3)}, true)
 	return rules
 
+# How much of this road is done. In a knockout the metres run on through the gates.
+func leg_share(at: float) -> float:
+	var from := stage_len - GameData.LEG if duel.knockout else 0.0
+	return (at - from) / (stage_len - from)
+
+func start_knockout() -> void:
+	endless = true
+	stage_len = GameData.LEG
+	style_mode = _road()["look"]
+	_seed_roadside()
+
 func total_distance() -> float:
 	return trip + distance
 
 # Through the gate: a new road, a little harder, with everything on it still where it was.
 func _next_leg() -> void:
-	trip += stage_len
-	leg += 1
 	gate_y = _finish_y()
+	leg += 1
+	if duel.versus:
+		stage_len += GameData.LEG
+		_enter_road()
+		return
+	trip += stage_len
 	level_rules = _endless_rules()
 	level_heat = Vector2(level_rules["heat"][0], level_rules["heat"][1])
-	style_mode = level_rules["look"]
 	distance = maxf(0.0, distance - stage_len)
 	last_pickup_dist = 0.0
 	next_emergency_dist = 1350.0
@@ -441,10 +455,14 @@ func _next_leg() -> void:
 	boss_intro_done = bool(boss.get("active", false)) # one boss at a time: an unbeaten one comes along
 	energy = minf(100.0, energy + maxf(0.0, 24.0 - 4.0 * float(leg)))
 	score += 500 * leg
+	robots.plan_ahead()
+	_enter_road()
+
+func _enter_road() -> void:
+	style_mode = _road()["look"]
 	flash = 1.0
 	_seed_roadside()
-	robots.plan_ahead()
-	takedown_banner_text = str(level_rules["place"])
+	takedown_banner_text = str(_road()["place"])
 	takedown_banner_sub = "ROAD %d" % (leg + 1)
 	takedown_banner_timer = 2.4
 	sfx.play_win()
@@ -469,6 +487,7 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	if run_seed >= 0:
 		rng.seed = run_seed
 	duel.versus = false
+	duel.knockout = false
 	wave_time = 0.0
 	_update_layout_metrics()
 	_seed_roadside()
@@ -1231,7 +1250,9 @@ func _process_dying(delta: float) -> void:
 	if duel.versus:
 		duel.step(delta)
 	if dying_timer <= 0.0:
-		if duel.versus:
+		if duel.knockout:
+			duel.out()
+		elif duel.versus:
 			duel.respawn()
 		else:
 			_finish_run(false, fail_reason)
@@ -3411,7 +3432,7 @@ func _draw_progress_bar(pal: Dictionary) -> void:
 
 	draw_rect(Rect2(bx - 4.0, top, 4.0, 5.0), Color.WHITE)
 	draw_rect(Rect2(bx, top + 5.0, 4.0, 5.0), Color.WHITE)
-	var prog := clampf(distance / stage_len, 0.0, 1.0)
+	var prog := clampf(leg_share(distance), 0.0, 1.0)
 	var py := lerpf(bot, top + 14.0, prog)
 	draw_rect(Rect2(bx - 3.8, py - 6.0, 7.6, 12.0), _current_car()["accent_color"] if _is_ev() else _current_car()["body_color"])
 	duel.draw_progress(bx, top, bot)
@@ -3904,6 +3925,8 @@ func _draw_result_overlay() -> void:
 		_draw_star_goal(i, sx, cy - 62.0, CREAM if stars[i] else Color("#6b7aa0"))
 	_say(Vector2(66.0, cy - 2.0), "%06d" % score, HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 40, CREAM)
 	var note := "BEST %.1f KM   KO %d" % [float(save.data["best_endless_m"]) / 1000.0, takedowns] if endless else "%.1f KM   KO %d" % [distance / 1000.0, takedowns]
+	if duel.versus and endless:
+		note = "%d:%02d   KO %d" % [int(run_time / 60.0), int(run_time) % 60, takedowns]
 	if bool(last_run_summary.get("new_best", false)):
 		_say(Vector2(66.0, cy + 26.0), "NEW BEST!", HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 18, TEAL.lightened(0.2))
 	else:
