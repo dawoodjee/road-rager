@@ -44,9 +44,9 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 	var bot := wb.end.y
 	match land(pal):
 		"grid":
-			_grid(pal, wb.position.x, m.ROAD_LEFT, wb)
+			_grid(pal, wb.position.x, m.ROAD_LEFT + 60.0, wb)
 		"meadow": # mown stripes
-			_stripes(pal["sand_dune"], 96.0, wb, m.ROAD_LEFT - 10.0)
+			_stripes(pal["sand_dune"], 96.0, wb, m.ROAD_LEFT + 60.0)
 		"cliff": # a rock face in layers, lit from the sea
 			for i in 5:
 				_edge(pal["rock"].lerp(pal["rock_dark"], float(i) / 4.0), m.ROAD_LEFT - 34.0 - 17.0 * float(i), 7.0, 0.021 + 0.004 * float(i), float(i) * 1.7, wb)
@@ -64,29 +64,30 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 				_edge(pal["rock"].lerp(pal["rock_dark"], float(i)), m.ROAD_LEFT - 60.0 - 26.0 * float(i), 14.0, 0.026, float(i) * 2.0, wb)
 		"city": # promenade slabs
 			var x: float = m.ROAD_LEFT - 44.0
-			m.draw_rect(Rect2(x, top, 34.0, bot - top), pal["sand_wet"])
+			m.strip(x, 36.0, pal["sand_wet"], wb)
 			for y: float in _rows(34.0, wb):
-				m.draw_line(Vector2(x, y), Vector2(x + 34.0, y), pal["sand_dune"], 2.0)
+				m.draw_line(Vector2(x + m.bend_at(y), y), Vector2(x + 34.0 + m.bend_at(y), y), pal["sand_dune"], 2.0)
 
 # Right of the road, over the beach and the sea.
 func draw_right(pal: Dictionary, wb: Rect2) -> void:
 	var x: float = m.ROAD_RIGHT
 	match land(pal):
 		"grid": # the sea is only a signal here
-			m.draw_rect(Rect2(x, wb.position.y, wb.end.x - x, wb.size.y), pal["ocean_deep"])
+			m.draw_rect(Rect2(x - 60.0, wb.position.y, wb.end.x - x + 60.0, wb.size.y), pal["ocean_deep"])
 			for i in 5 + int(m._ox() / 30.0):
 				var line := PackedVector2Array()
 				for y: float in _rows(22.0, wb):
 					var wy: float = y - m.coast_phase
-					line.append(Vector2(x + 26.0 + 30.0 * float(i) + sin(wy * 0.022 + m.wave_time * 1.6 + float(i) * 0.8) * 9.0, y))
+					line.append(Vector2(m.bend_at(y) + x + 26.0 + 30.0 * float(i) + sin(wy * 0.022 + m.wave_time * 1.6 + float(i) * 0.8) * 9.0, y))
 				if line.size() > 1:
 					m.draw_polyline(line, Color(pal["water_shallow"], maxf(0.15, 0.85 - 0.16 * float(i))), 2.5)
 		"cliff", "city": # a low wall between the road and the drop
 			var stone: Color = pal["wall"]
-			m.draw_rect(Rect2(x, wb.position.y, 13.0, wb.size.y), stone.darkened(0.45))
+			m.strip(x - 2.0, 15.0, stone.darkened(0.45), wb)
 			for y: float in _rows(32.0, wb):
-				m.draw_rect(Rect2(x + 1.0, y + 1.0, 10.0, 29.0), stone)
-				m.draw_rect(Rect2(x + 1.0, y + 1.0, 3.0, 29.0), stone.lightened(0.2))
+				var bx: float = x + m.bend_at(y + 15.0)
+				m.draw_rect(Rect2(bx + 1.0, y + 1.0, 10.0, 29.0), stone)
+				m.draw_rect(Rect2(bx + 1.0, y + 1.0, 3.0, 29.0), stone.lightened(0.2))
 			_blobs(pal, wb, 390.0, 34.0, 11.0, pal["rock"] if pal.has("rock") else stone, true)
 		"lava":
 			_blobs(pal, wb, 310.0, 40.0, 12.0, pal["rock_dark"], true)
@@ -122,7 +123,7 @@ func _edge(col: Color, x: float, wide: float, freq: float, shift: float, wb: Rec
 	var shape := PackedVector2Array([Vector2(wb.position.x - 90.0, wb.position.y - 30.0)])
 	for y: float in _rows(26.0, wb):
 		var wy: float = snappedf(y - m.coast_phase, 1.0)
-		shape.append(Vector2(x + (sin(wy * freq + shift) + 0.6 * sin(wy * freq * 2.7 + shift * 3.0)) * wide, y))
+		shape.append(Vector2(m.bend_at(y) + x + (sin(wy * freq + shift) + 0.6 * sin(wy * freq * 2.7 + shift * 3.0)) * wide, y))
 	shape.append(Vector2(wb.position.x - 90.0, wb.end.y + 60.0))
 	m.draw_colored_polygon(shape, col)
 
@@ -132,6 +133,7 @@ func _blobs(pal: Dictionary, wb: Rect2, gap: float, off: float, r: float, col: C
 		var id := roundf((y - m.coast_phase) / gap)
 		var jig := fposmod(sin(id * 12.9898) * 43758.5453, 1.0)
 		var at := Vector2(m.ROAD_RIGHT + off + jig * 34.0, y + jig * gap * 0.5)
+		at.x += m.bend_at(at.y)
 		for b: Vector3 in [Vector3(0, 0, 1.0), Vector3(0.9, 0.8, 0.7), Vector3(-0.7, 1.1, 0.6)]:
 			var c := at + Vector2(b.x, b.y) * r
 			if foam:

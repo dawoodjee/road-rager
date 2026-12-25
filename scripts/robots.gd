@@ -450,6 +450,7 @@ func draw_drone(at: Vector2, sc: float, armed_one: bool) -> void:
 func draw_ground() -> void:
 	for trap: Dictionary in traps:
 		var at := Vector2(float(trap["x"]), float(trap["y"]))
+		m._on_bend(at.y)
 		if str(trap["kind"]) == "oil":
 			for blob: Vector3 in [Vector3(0, 0, 19), Vector3(-15, 7, 12), Vector3(16, -5, 13), Vector3(6, 13, 10)]:
 				m.draw_circle(at + Vector2(blob.x, blob.y), blob.z, Color("#0b1020"))
@@ -460,9 +461,11 @@ func draw_ground() -> void:
 # Above the cars.
 func draw_air() -> void:
 	for bot: Dictionary in robots:
+		m._on_bend(float(bot["y"]))
 		_draw_robot(bot)
 	for shot: Dictionary in shots:
 		var at := Vector2(float(shot["x"]), float(shot["y"]))
+		m._on_bend(at.y)
 		if str(shot["kind"]) == "missile":
 			m.draw_circle(at + Vector2(0.0, 17.0), 6.0, SUN)
 			_draw_missile(at, clampf(float(shot["vx"]) / 900.0, -0.6, 0.6), 1.0)
@@ -471,8 +474,10 @@ func draw_air() -> void:
 			m.draw_rect(Rect2(at - Vector2(3.0, 11.0), Vector2(6.0, 22.0)), CORAL)
 			m.draw_rect(Rect2(at - Vector2(1.0, 8.0), Vector2(2.0, 16.0)), CREAM)
 	for line: Dictionary in tracers:
-		m.draw_line(line["from"], line["to"], Color(SUN, 0.9), 3.0)
+		m._off_bend()
+		m.draw_polyline(m.bent(PackedVector2Array([line["from"], line["to"]])), Color(SUN, 0.9), 3.0)
 	if drone_time > 0.0:
+		m._on_bend(drone_at.y)
 		m.draw_circle(drone_at + Vector2(12.0, 26.0), 13.0, Color(0, 0, 0, 0.2))
 		draw_drone(drone_at, 0.9, true)
 

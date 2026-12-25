@@ -322,13 +322,56 @@ func _golden() -> float:
 func _zoom_pivot() -> Vector2:
 	return Vector2(W * 0.5, player_y + 42.0)
 
+# ─── SLOW BENDS ───────────────────────────────────────────────────────────────
+# Only the drawing bends. The race itself runs on a straight road, so rules, bots and two-player races never notice.
+var bend_x := 0.0 # what is being drawn now sits this far to the side
+var bend_turn := 0.0
+
+# How far the road is to the side at this height. It travels with the road, and is straight in the menu, at the start and at the finish.
+func bend_at(y: float) -> float:
+	if state == State.TITLE or state == State.LOBBY or state == State.MAP:
+		return 0.0
+	var b: Array = GameData.LEVELS[level]["bends"]
+	var ease_in := smoothstep(0.0, 260.0, distance) * smoothstep(0.0, 260.0, stage_len - distance)
+	var wy := y - coast_phase
+	return ease_in * (float(b[0]) * sin(wy * TAU / float(b[1])) + float(b[2]) * sin(wy * TAU / float(b[3]) + 1.0))
+
+# Everything drawn after this follows the road at this height.
+func _on_bend(y: float) -> void:
+	bend_x = bend_at(y)
+	bend_turn = -atan((bend_at(y + 30.0) - bend_at(y - 30.0)) / 60.0)
+	_set_world_transform()
+
+func _off_bend() -> void:
+	bend_x = 0.0
+	bend_turn = 0.0
+	_set_world_transform()
+
+func bent(pts: PackedVector2Array) -> PackedVector2Array:
+	for i in pts.size():
+		pts[i].x += bend_at(pts[i].y)
+	return pts
+
+# A stripe along the whole road.
+func strip(x: float, wide: float, col: Color, wb: Rect2) -> void:
+	var line := PackedVector2Array()
+	var y := wb.position.y
+	while y < wb.end.y + 40.0:
+		line.append(Vector2(x + wide * 0.5 + bend_at(y), y))
+		y += 40.0
+	draw_polyline(line, col, wide)
+
 func _set_world_transform(local_pos := Vector2.ZERO, rot := 0.0) -> void:
+	local_pos.x += bend_x
+	if local_pos.y != 0.0:
+		rot += bend_turn
 	var pivot := _zoom_pivot()
 	var base := pivot - pivot * world_zoom + shake_offset + Vector2(_ox(), 0.0)
 	draw_set_transform(base + local_pos * world_zoom, rot, Vector2(world_zoom, world_zoom))
 
 func _world_to_screen(wp: Vector2) -> Vector2:
 	var pivot := _zoom_pivot()
+	wp.x += bend_at(wp.y)
 	return pivot + (wp - pivot) * world_zoom + shake_offset
 
 func _screen_to_world(sp: Vector2) -> Vector2:
@@ -1474,6 +1517,9 @@ func _update_boss(delta: float) -> void:
 		if hurt > 0.65:
 			_emit_sparks(float(boss["x"]), float(boss["y"]) - 22.0, 1, Color("#ff8a3d"))
 
+	for i in int(boss.get("wheels_gone", 0)): # the bare axle scrapes along the road
+		if fx_rng.randf() < 0.35:
+			_emit_sparks(float(boss["x"]) + _boss_wheel(i).x, float(boss["y"]) + _boss_wheel(i).y + 6.0, 1, SUN)
 	if bool(boss.get("from_behind_intro", false)):
 		boss["y"] = float(boss["y"]) - 430.0 * delta
 		if float(boss["y"]) <= player_y - 72.0:
@@ -1560,10 +1606,24 @@ func _update_boss(delta: float) -> void:
 			boss["lunge_timer"] = 0.0
 			_take_damage(1.0)
 
+# A boss loses its first wheel at half its life and the second near the end.
+func _boss_wheels_gone() -> int:
+	var left := float(boss["hp"]) / maxf(1.0, float(boss["max_hp"]))
+	return 2 if left <= 0.26 else (1 if left <= 0.5 else 0)
+
+func _boss_wheel(i: int) -> Vector2:
+	return Vector2(float(boss.get("w", 40.0)) * (-0.5 if i == 0 else 0.5), float(boss.get("h", 74.0)) * 0.5 - 14.0)
+
 func _damage_boss(dmg: float) -> void:
 	if not bool(boss.get("active", false)):
 		return
 	boss["hp"] = maxf(0.0, float(boss["hp"]) - dmg)
+	var gone := _boss_wheels_gone()
+	while int(boss.get("wheels_gone", 0)) < gone:
+		var off := _boss_wheel(int(boss.get("wheels_gone", 0)))
+		boss["wheels_gone"] = int(boss.get("wheels_gone", 0)) + 1
+		_shed_parts(float(boss["x"]) + off.x, float(boss["y"]) + off.y, Color("#1f2937"), 1)
+		parts[-1]["kind"] = 0
 	boss["fsd"] = false
 	hitstop_timer = 0.08
 	shake = maxf(shake, 12.0)
@@ -2302,19 +2362,30 @@ func _draw() -> void:
 	_set_world_transform()
 	_draw_environment(pal)
 	_draw_emergency_scenes()
+	_off_bend()
 	_draw_skid_marks()
 	_draw_hazards()
+	_off_bend()
 	_draw_parts()
+	_off_bend()
 	robots.draw_ground()
+	_off_bend()
 	_draw_pickups()
+	_off_bend()
 	_draw_traffic()
+	_off_bend()
 	_draw_boss()
+	_off_bend()
 	duel.draw_rival()
+	_off_bend()
 	var racing := state != State.TITLE and state != State.LOBBY and state != State.MAP
 	if racing:
 		_draw_player()
+		_off_bend()
 		robots.draw_air()
+		_off_bend()
 	_draw_finish_banner()
+	_off_bend()
 	_draw_smoke()
 	_draw_streetlight_glows()
 	_draw_gulls()
@@ -2362,27 +2433,27 @@ func _draw_environment(pal: Dictionary) -> void:
 	var y_bot := wb.end.y
 	var span_h := y_bot - y_top
 
-	draw_rect(Rect2(x_left, y_top, ROAD_LEFT - x_left, span_h), pal["sand"])
+	draw_rect(Rect2(x_left, y_top, ROAD_LEFT + 60.0 - x_left, span_h), pal["sand"])
 	var dune_step := 44.0
 	var dune_poly := PackedVector2Array([Vector2(x_left, y_top)])
 	for yi in range(int(y_top / dune_step) - 1, int(y_bot / dune_step) + 2):
 		var wy := float(yi) * dune_step
 		var dx := ROAD_LEFT - 46.0 + sin((wy - coast_phase) * 0.0075) * 18.0
-		dune_poly.append(Vector2(dx, wy))
+		dune_poly.append(Vector2(dx + bend_at(wy), wy))
 	dune_poly.append(Vector2(x_left, y_bot))
 	draw_colored_polygon(dune_poly, pal["sand_dune"])
 	scenery.draw_left(pal, wb)
-	draw_rect(Rect2(ROAD_LEFT - 10.0, y_top, 10.0, span_h), pal["sand_wet"])
+	strip(ROAD_LEFT - 10.0, 12.0, pal["sand_wet"], wb)
 
-	draw_rect(Rect2(ROAD_RIGHT, y_top, x_right - ROAD_RIGHT, span_h), pal["ocean_deep"])
+	draw_rect(Rect2(ROAD_RIGHT - 60.0, y_top, x_right - ROAD_RIGHT + 60.0, span_h), pal["ocean_deep"])
 	var shore_step := 34.0
 	var n_steps := int(span_h / shore_step) + 3
 
-	var azure_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
-	var mid_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
-	var shallow_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
-	var wet_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
-	var dry_poly := PackedVector2Array([Vector2(ROAD_RIGHT, y_top)])
+	var azure_poly := PackedVector2Array([Vector2(ROAD_RIGHT - 100.0, y_top)])
+	var mid_poly := PackedVector2Array([Vector2(ROAD_RIGHT - 100.0, y_top)])
+	var shallow_poly := PackedVector2Array([Vector2(ROAD_RIGHT - 100.0, y_top)])
+	var wet_poly := PackedVector2Array([Vector2(ROAD_RIGHT - 100.0, y_top)])
+	var dry_poly := PackedVector2Array([Vector2(ROAD_RIGHT - 100.0, y_top)])
 	var foam_outer := PackedVector2Array()
 	var foam_inner := PackedVector2Array()
 	var rough := float(pal.get("rough", 1.0)) # each level has its own sea
@@ -2394,7 +2465,7 @@ func _draw_environment(pal: Dictionary) -> void:
 		# waves belong to the water, so they pass by with the coast, and the whole edge washes in and out
 		var swell := (sin(world_y * 0.021 + wave_time * 1.7) * 4.6 + cos(world_y * 0.043 - wave_time * 1.2) * 2.4 + sin(wave_time * 1.05 + world_y * 0.003) * 6.0) * rough
 
-		var dry_x := ROAD_RIGHT + 18.0 + cove * 0.7
+		var dry_x := ROAD_RIGHT + 18.0 + cove * 0.7 + bend_at(wy)
 		var wet_x := dry_x + 11.0 + swell * 0.35
 		var sh_x := wet_x + 24.0 + swell
 		var mid_x := sh_x + 30.0 + cove * 0.4
@@ -2409,11 +2480,11 @@ func _draw_environment(pal: Dictionary) -> void:
 		foam_outer.append(Vector2(sh_x - 2.0 + swell * 0.4, wy))
 
 	var last_y := y_top + float(n_steps - 1) * shore_step
-	azure_poly.append(Vector2(ROAD_RIGHT, last_y))
-	mid_poly.append(Vector2(ROAD_RIGHT, last_y))
-	shallow_poly.append(Vector2(ROAD_RIGHT, last_y))
-	wet_poly.append(Vector2(ROAD_RIGHT, last_y))
-	dry_poly.append(Vector2(ROAD_RIGHT, last_y))
+	azure_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
+	mid_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
+	shallow_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
+	wet_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
+	dry_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
 
 	draw_colored_polygon(azure_poly, pal["ocean_azure"])
 	draw_colored_polygon(mid_poly, pal["ocean_mid"])
@@ -2440,7 +2511,7 @@ func _draw_environment(pal: Dictionary) -> void:
 	var glint_span := int(maxf(120.0, x_right - ROAD_RIGHT - 90.0))
 	for s_i in 16 + int(_ox() / 12.0):
 		var sy := fmod(float(s_i) * 149.0 + coast_phase * 0.94, span_h) + y_top
-		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span) + sin(wave_time * 1.3 + float(s_i)) * 7.0
+		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span) + sin(wave_time * 1.3 + float(s_i)) * 7.0 + bend_at(sy)
 		var sw := 9.0 + float((s_i * 11) % 14)
 		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
 
@@ -2448,11 +2519,11 @@ func _draw_environment(pal: Dictionary) -> void:
 	if scenery.land(pal) != "grid":
 		_draw_boats(pal, y_top, span_h)
 
-	draw_rect(Rect2(ROAD_LEFT, y_top, ROAD_W, span_h), pal["road"])
-	draw_rect(Rect2(ROAD_LEFT, y_top, 6.0, span_h), pal["road_shoulder"])
-	draw_rect(Rect2(ROAD_RIGHT - 6.0, y_top, 6.0, span_h), pal["road_shoulder"])
-	draw_line(Vector2(ROAD_LEFT + 6.0, y_top), Vector2(ROAD_LEFT + 6.0, y_bot), Color(pal["lane"], 0.72), 2.0)
-	draw_line(Vector2(ROAD_RIGHT - 6.0, y_top), Vector2(ROAD_RIGHT - 6.0, y_bot), Color(pal["lane"], 0.72), 2.0)
+	strip(ROAD_LEFT, ROAD_W, pal["road"], wb)
+	strip(ROAD_LEFT, 6.0, pal["road_shoulder"], wb)
+	strip(ROAD_RIGHT - 6.0, 6.0, pal["road_shoulder"], wb)
+	strip(ROAD_LEFT + 5.0, 2.0, Color(pal["lane"], 0.72), wb)
+	strip(ROAD_RIGHT - 7.0, 2.0, Color(pal["lane"], 0.72), wb)
 
 	var lane_w := ROAD_W / 4.0
 	for lane in range(1, 4):
@@ -2462,11 +2533,12 @@ func _draw_environment(pal: Dictionary) -> void:
 			var lcol: Color = pal["lane"]
 			if lane == 2 and _is_dark():
 				lcol = Color("#f59e0b")
-			draw_rect(Rect2(lx - 2.0, ly, 4.0, 40.0), Color(lcol, 0.82))
+			draw_line(Vector2(lx + bend_at(ly), ly), Vector2(lx + bend_at(ly + 40.0), ly + 40.0), Color(lcol, 0.82), 4.0)
 
 	var remaining: float = stage_len - distance
 	if remaining < 420.0 and state != State.TITLE:
 		var fy := _finish_y()
+		_on_bend(fy)
 		var sq := 20.0
 		var cols := int(ROAD_W / sq) + 1
 		for r in 2:
@@ -2474,10 +2546,12 @@ func _draw_environment(pal: Dictionary) -> void:
 				var col := Color.WHITE if (r + c) % 2 == 0 else Color("#0f172a")
 				draw_rect(Rect2(ROAD_LEFT + float(c) * sq, fy + float(r) * sq, sq, sq), col)
 
+	_off_bend()
 	for item in roadside_items:
 		var iy := float(item["y"])
 		if iy < y_top - 60.0 or iy > y_bot + 60.0:
 			continue
+		_on_bend(iy)
 		var sc := float(item["scale"])
 		var ix := ROAD_LEFT - 14.0 - float(item["offset"])
 		var kind := str(item["kind"])
@@ -2510,6 +2584,7 @@ func _draw_environment(pal: Dictionary) -> void:
 				draw_circle(Vector2(ix, iy), 2.5 * sc, Color.WHITE)
 			_:
 				scenery.draw_prop(kind, Vector2(ix, iy), sc, item, pal)
+	_off_bend()
 
 func _finish_y() -> float:
 	return player_y - (stage_len - distance - roll_dist) * PX_PER_M
@@ -2519,6 +2594,7 @@ func _draw_finish_banner() -> void:
 	if state == State.TITLE or state == State.MAP or state == State.LOBBY or stage_len - distance > 420.0:
 		return
 	var y := _finish_y() - 46.0
+	_on_bend(y)
 	draw_rect(Rect2(ROAD_LEFT - 12.0, y + 26.0, ROAD_W + 24.0, 10.0), Color(0, 0, 0, 0.2))
 	for x: float in [ROAD_LEFT - 12.0, ROAD_RIGHT + 12.0]:
 		draw_circle(Vector2(x + 3.0, y + 18.0), 8.0, Color(0, 0, 0, 0.22))
@@ -2535,7 +2611,7 @@ func _draw_boats(pal: Dictionary, y_top: float, span_h: float) -> void:
 	var y := fmod(coast_phase * 0.93 + 1500.0, gap) + y_top - 60.0
 	if y > y_top + span_h + 60.0:
 		return
-	var x := ROAD_RIGHT + 71.0 + _ox() * 0.45 + sin(wave_time * 0.5) * 2.0
+	var x := ROAD_RIGHT + 71.0 + _ox() * 0.45 + sin(wave_time * 0.5) * 2.0 + bend_at(y)
 	var bob := sin(wave_time * 1.7) * 0.05
 	var hull := PackedVector2Array()
 	var sail := PackedVector2Array()
@@ -2592,6 +2668,7 @@ func _draw_emergency_scenes() -> void:
 	var strobe_red := sin(wave_time * 18.0) > 0.0
 	for es in emergency_scenes:
 		var ey := float(es["y"])
+		_on_bend(ey)
 		for c_i in 3:
 			var cy := ey - 48.0 + float(c_i) * 46.0
 			draw_circle(Vector2(ROAD_LEFT - 12.0, cy), 4.0, Color("#f97316"))
@@ -2623,7 +2700,7 @@ func _draw_streetlight_glows() -> void:
 		var iy := float(item["y"])
 		if iy < wb.position.y - 110.0 or iy > wb.end.y + 110.0:
 			continue
-		var lamp_pos := Vector2(ROAD_LEFT + 14.0, iy)
+		var lamp_pos := Vector2(ROAD_LEFT + 14.0 + bend_at(iy), iy)
 		draw_circle(lamp_pos, 84.0, Color(1.0, 0.8, 0.42, 0.042))
 		draw_circle(lamp_pos, 42.0, Color(1.0, 0.88, 0.58, 0.068))
 
@@ -2631,12 +2708,13 @@ func _draw_skid_marks() -> void:
 	for sk in skid_marks:
 		var a := clampf(float(sk["life"]) / 0.45, 0.0, 1.0)
 		var col: Color = sk["col"]
-		draw_rect(Rect2(float(sk["x"]) - 2.5, float(sk["y"]) - 7.0, 5.0, 14.0), Color(col.r, col.g, col.b, col.a * a))
+		draw_rect(Rect2(float(sk["x"]) + bend_at(float(sk["y"])) - 2.5, float(sk["y"]) - 7.0, 5.0, 14.0), Color(col.r, col.g, col.b, col.a * a))
 
 func _draw_hazards() -> void:
 	for hz in hazards:
 		var x := float(hz["x"])
 		var y := float(hz["y"])
+		_on_bend(y)
 		var r := float(hz["r"])
 		var kind := str(hz.get("kind", "oil"))
 		if kind == "oil":
@@ -2656,6 +2734,7 @@ func _draw_hazards() -> void:
 
 func _draw_parts() -> void:
 	for bit in parts:
+		_on_bend(float(bit["y"]))
 		_draw_part(Vector2(float(bit["x"]), float(bit["y"])), float(bit["rot"]), int(bit["kind"]), bit["col"])
 
 # 0 wheel, 1 door, 2 bumper, 3 torn panel
@@ -2709,6 +2788,7 @@ func _draw_pickups() -> void:
 	for pk in pickups:
 		var x := float(pk["x"])
 		var y := float(pk["y"])
+		_on_bend(y)
 		var at := Vector2(x, y + sin(float(pk["pulse"]) * 0.8) * 2.5)
 		var kind := str(pk.get("kind", "energy"))
 		if kind == "view":
@@ -2806,6 +2886,7 @@ func _draw_traffic() -> void:
 	for tc in traffic:
 		var tx := float(tc["x"])
 		var ty := float(tc["y"])
+		_on_bend(ty)
 		var tw := float(tc["w"])
 		var th := float(tc["h"])
 		var is_hot := bool(tc.get("hothead", false))
@@ -2874,6 +2955,7 @@ func _draw_boss() -> void:
 		return
 	var bx := float(boss["x"])
 	var by := float(boss["y"])
+	_on_bend(by)
 	var bw := float(boss["w"])
 	var bh := float(boss["h"])
 	var b_ev := bool(boss["is_ev"])
@@ -2888,6 +2970,16 @@ func _draw_boss() -> void:
 	var acc := Color("#22d3ee") if b_ev else Color("#f59e0b")
 	_draw_car_shape(bx, by, bw, bh, body, acc, float(boss["spin"]), true, b_ev, "cyber" if b_ev else "muscle", false, true, float(boss["stun_timer"]) > 0.0, true)
 
+	for i in int(boss.get("wheels_gone", 0)): # an empty arch
+		var arch := _boss_wheel(i)
+		draw_rect(Rect2(bx + arch.x - 4.5, by + arch.y - 8.0, 9.0, 16.0), Color("#475569"))
+		draw_rect(Rect2(bx + arch.x - 2.0, by + arch.y - 2.0, 4.0, 4.0), SUN)
+	if float(boss["hp"]) / maxf(1.0, float(boss["max_hp"])) <= 0.35: # on fire
+		for i in 4:
+			var high := 15.0 + 7.0 * sin(wave_time * 13.0 + float(i) * 2.1)
+			var at := Vector2(bx - 12.0 + 8.0 * float(i), by - bh * 0.5 + 21.0 + 3.0 * float(i % 2))
+			draw_colored_polygon(PackedVector2Array([at + Vector2(-6.0, 0.0), at + Vector2(6.0, 0.0), at + Vector2(sin(wave_time * 9.0 + float(i)) * 3.0, high)]), Color("#ff6b35"))
+			draw_colored_polygon(PackedVector2Array([at + Vector2(-3.0, 0.0), at + Vector2(3.0, 0.0), at + Vector2(0.0, high * 0.55)]), SUN)
 	_draw_life(bx, by - bh * 0.5 - 10.0, float(boss["hp"]), int(boss["max_hp"]))
 
 # Life over a car: one flat bar. The left end stays put and the right end moves left.
@@ -2906,6 +2998,7 @@ func _draw_player() -> void:
 	var hide_blink := (state == State.PLAYING) and invuln_timer > 0.25 and int(invuln_timer * 18.0) % 2 == 0
 	if hide_blink:
 		return
+	_on_bend(player_y)
 
 	var rot := dying_spin if state == State.DYING and dying_is_wreck else player_tilt
 	if _is_dark() and not (state == State.DYING and not dying_is_wreck):
@@ -3141,12 +3234,12 @@ func _draw_cyber_body(hw: float, hh: float, body: Color, accent: Color, bar_lit:
 func _draw_smoke() -> void:
 	for sm in smoke_puffs:
 		var a := clampf(float(sm["life"]) / float(sm["max_life"]), 0.0, 1.0) * 0.52
-		draw_circle(Vector2(float(sm["x"]), float(sm["y"])), float(sm["r"]), Color(0.14, 0.16, 0.2, a))
+		draw_circle(Vector2(float(sm["x"]) + bend_at(float(sm["y"])), float(sm["y"])), float(sm["r"]), Color(0.14, 0.16, 0.2, a))
 
 func _draw_sparks() -> void:
 	for sp in sparks:
 		var a := clampf(float(sp["life"]) / float(sp["max_life"]), 0.0, 1.0)
-		var pos := Vector2(float(sp["x"]), float(sp["y"]))
+		var pos := Vector2(float(sp["x"]) + bend_at(float(sp["y"])), float(sp["y"]))
 		var sz := float(sp.get("size", 3.2))
 		var col := Color(sp["col"], a)
 		if bool(sp.get("streak", false)):
@@ -3158,8 +3251,8 @@ func _draw_sparks() -> void:
 func _draw_popups() -> void:
 	for pp in popups:
 		var a := clampf(float(pp["life"]) / float(pp["max_life"]), 0.0, 1.0)
-		var x := float(pp["x"])
 		var y := float(pp["y"])
+		var x := float(pp["x"]) + bend_at(y)
 		var txt := str(pp["text"])
 		if bool(pp["bubble"]):
 			var bw := maxf(88.0, float(txt.length()) * 12.0 + 18.0)

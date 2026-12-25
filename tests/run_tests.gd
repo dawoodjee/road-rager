@@ -385,6 +385,36 @@ func test_rules() -> void:
 		cast[m._pick_archetype(0.5, i % 3 == 0)["name"]] = true
 	ok(cast.size() == 5 and cast.has("Rainbow"), "the classic road has its own cast: %s" % [cast.keys()])
 	done(m)
+	# Slow bends
+	m = game(4)
+	var shapes := {}
+	for lv in GD.LEVELS.size():
+		m.level = lv
+		m._start_run(5)
+		m.state = m.State.PLAYING
+		shapes[str(GD.LEVELS[lv]["bends"])] = true
+		ok(absf(m.bend_at(300.0)) < 0.01, "level %d starts straight" % (lv + 1))
+		m.distance = m.stage_len
+		ok(absf(m.bend_at(300.0)) < 0.01, "level %d finishes straight" % (lv + 1))
+		m.distance = m.stage_len * 0.5
+		var widest := 0.0
+		var steepest := 0.0
+		for i in 600:
+			var y := float(i) * -20.0
+			widest = maxf(widest, absf(m.bend_at(y)))
+			steepest = maxf(steepest, absf(m.bend_at(y) - m.bend_at(y - 20.0)) / 20.0)
+		ok(widest > 8.0 and widest < 46.0 and steepest < 0.22, "level %d bends slowly and stays on the screen (%.0f, %.2f)" % [lv + 1, widest, steepest])
+	ok(shapes.size() == 12, "every stage has its own bends")
+	m._spawn_stage_boss()
+	m.boss["active"] = true
+	m.boss["hp"] = m.boss["max_hp"]
+	m._damage_boss(float(m.boss["max_hp"]) * 0.3)
+	ok(int(m.boss.get("wheels_gone", 0)) == 0, "a lightly hurt boss keeps its wheels")
+	m._damage_boss(float(m.boss["max_hp"]) * 0.25)
+	ok(int(m.boss["wheels_gone"]) == 1, "it loses one at half its life")
+	m._damage_boss(float(m.boss["max_hp"]) * 0.25)
+	ok(int(m.boss["wheels_gone"]) == 2 and m.boss["active"], "and another near the end")
+	done(m)
 	# Power-ups at the quarters
 	m = game(2)
 	m.hearts = 3.0

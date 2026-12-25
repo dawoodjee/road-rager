@@ -589,20 +589,21 @@ const SEASON := {"number": 1, "name": "COASTING"}
 const QUALIFIERS := 4 # the stops before Africa
 
 # "at" is east and north in degrees, moved a little so that thumbs can tell the stops apart. "heat" is how hard it starts and ends: 0 is an empty morning road, 1 is rush hour.
+# "bends" is the shape of the road: how far it swings to the side and how long that takes, twice, in pixels.
 # Optional: cars (extra cars at once), oil (share of hazards that are oil), heavy and hot (how common trucks and hotheads are), cast (which cars drive here).
 const LEVELS := [
-	{"name": "FIRST BOOT", "place": "QUALIFIER 1", "look": "GRID", "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0},
-	{"name": "LAG SPIKE", "place": "QUALIFIER 2", "look": "GRID_SUN", "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
-	{"name": "FINAL EXAM", "place": "QUALIFIER 3", "look": "GRID_LIME", "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0},
-	{"name": "OLD SCHOOL", "place": "THE CLASSIC", "look": "CLASSIC", "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic"},
-	{"name": "CLIFF HANGER", "place": "CHAPMAN'S PEAK", "at": Vector2(18.4, -33.9), "look": "PEAK", "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0},
-	{"name": "DEEP GREEN", "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0},
-	{"name": "WET ROAD", "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92},
-	{"name": "TRUCK DAY", "place": "TOFO BEACH", "at": Vector2(35.4, -23.9), "look": "COCO", "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "heavy": 0.5},
-	{"name": "HOT HEADS", "place": "DIANI BEACH", "at": Vector2(39.5, -4.5), "look": "WHITE", "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0, "hot": 0.8},
-	{"name": "BLACK ROCK", "place": "TADJOURA", "at": Vector2(43.0, 11.7), "look": "LAVA", "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0},
-	{"name": "RUSH HOUR", "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1},
-	{"name": "LAST COAST", "place": "ALEXANDRIA", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
+	{"name": "FIRST BOOT", "place": "QUALIFIER 1", "look": "GRID", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0},
+	{"name": "LAG SPIKE", "place": "QUALIFIER 2", "look": "GRID_SUN", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
+	{"name": "FINAL EXAM", "place": "QUALIFIER 3", "look": "GRID_LIME", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0},
+	{"name": "OLD SCHOOL", "place": "THE CLASSIC", "look": "CLASSIC", "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic"},
+	{"name": "CLIFF HANGER", "place": "CHAPMAN'S PEAK", "at": Vector2(18.4, -33.9), "look": "PEAK", "bends": [28.0, 1700.0, 10.0, 760.0], "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0},
+	{"name": "DEEP GREEN", "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0},
+	{"name": "WET ROAD", "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92},
+	{"name": "TRUCK DAY", "place": "TOFO BEACH", "at": Vector2(35.4, -23.9), "look": "COCO", "bends": [32.0, 4200.0, 0.0, 900.0], "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "heavy": 0.5},
+	{"name": "HOT HEADS", "place": "DIANI BEACH", "at": Vector2(39.5, -4.5), "look": "WHITE", "bends": [22.0, 3300.0, 6.0, 1200.0], "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0, "hot": 0.8},
+	{"name": "BLACK ROCK", "place": "TADJOURA", "at": Vector2(43.0, 11.7), "look": "LAVA", "bends": [26.0, 1500.0, 9.0, 830.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0},
+	{"name": "RUSH HOUR", "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1},
+	{"name": "LAST COAST", "place": "ALEXANDRIA", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "bends": [36.0, 5000.0, 0.0, 900.0], "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
 ]
 
 # What the boss card says, from the first boss to the last.

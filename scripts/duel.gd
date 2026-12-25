@@ -804,6 +804,7 @@ func draw_rival() -> void:
 	var wb: Rect2 = m._world_bounds()
 	if y < wb.position.y or y > wb.end.y:
 		return
+	m._on_bend(y)
 	var ev := rival_car == 0
 	var wrecked := bool(rival["wrecked"])
 	if bool(rival["safe"]) and not wrecked and float(rival["speed"]) > 0.0 and int(m.wave_time * 18.0) % 2 == 0:
