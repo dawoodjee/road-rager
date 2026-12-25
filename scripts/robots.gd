@@ -97,7 +97,7 @@ func coast(delta: float, dy: float) -> void:
 	tracers.clear()
 	drone_time = 0.0
 	for bot: Dictionary in robots:
-		bot["y"] = float(bot["y"]) + (m.speed - 150.0) * 2.45 * delta
+		bot["y"] = float(bot["y"]) + (m.speed - 150.0) * m.PX_SPEED * delta
 	for trap: Dictionary in traps:
 		trap["y"] = float(trap["y"]) + dy
 
@@ -129,7 +129,7 @@ func _drive(bot: Dictionary, delta: float) -> void:
 		elif float(bot["t"]) > 0.5 and gap > 110.0 and gap < 560.0:
 			_aim(bot, delta)
 	bot["spd"] = lerpf(float(bot.get("spd", spd)), spd, minf(1.0, 4.0 * delta))
-	bot["y"] = float(bot["y"]) + (m.speed - float(bot["spd"])) * 2.45 * delta
+	bot["y"] = float(bot["y"]) + (m.speed - float(bot["spd"])) * m.PX_SPEED * delta
 	bot["x"] = lerpf(float(bot["x"]), float(bot["target_x"]), minf(1.0, 3.4 * delta))
 	# They hover, so they rise over a car instead of driving through it.
 	var over := false

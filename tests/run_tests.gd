@@ -229,7 +229,7 @@ func test_rules() -> void:
 			m._spawn_service(who)
 			var car: Dictionary = m.traffic[0]
 			var hurt: float = m.hearts
-			for i in 60 * 10:
+			for i in int(60 * 10 / m.PACE):
 				m.spawn_timer = 99.0
 				m.rear_spawn_timer = 99.0
 				m.hazard_timer = 99.0
@@ -387,10 +387,18 @@ func test_rules() -> void:
 		ok(sum == 100, "%s: the odds of its scenery add up" % look)
 	m.save.data["levels"] = ""
 	m._pick_level(0)
-	ok(not str(GD.LEVELS[0]["look"]) == m.style_mode and m.scenery.land(m._style()) == "coconut", "the menu shows a real coast before the qualifier")
+	ok(m.style_mode == "VECTOR", "the menu shows the road you are about to drive")
 	m._start_run(3)
-	ok(m.style_mode == "GRID", "and the race starts inside the computer")
+	ok(m.style_mode == "VECTOR", "and the first lesson is the first road we ever drew")
+	for lv in GD.LEVELS:
+		ok(m.scenery.land(GD.STYLES[lv["look"]]) != "grid", "%s is scenic" % lv["name"])
 	m.level = 3
+	m._start_run(3)
+	var crossed := {}
+	for i in 60:
+		m._change_land(float(i) / 60.0)
+		crossed[m.style_mode] = true
+	ok(crossed.size() == 3 and crossed.has("BRIDGE") and m.style_mode == "WOODS", "the old school road crosses three lands")
 	m._start_run(3)
 	var cast := {}
 	for i in 200:
@@ -502,11 +510,11 @@ func test_rules() -> void:
 	ok(not GD.uses_mph("Africa/Lusaka", "en_US", 120) and GD.uses_mph("Europe/London", "fr_FR", 0) and GD.uses_mph("America/New_York", "es_MX", -300), "road signs decide km/h or mph")
 	ok(not GD.uses_mph("America/Toronto", "en_US", -300) and GD.uses_mph("", "en_US", -300) and GD.uses_mph("", "en_GB", 60) and not GD.uses_mph("", "en_US", 120) and not GD.uses_mph("", "en", 0), "without a time zone, language and clock decide together")
 	m = game()
-	m.speed = 200.0
+	m.speed = 200.0 / m.DIAL
 	m.mph = false
 	var kmh: int = m._shown_speed()
 	m.mph = true
-	ok(kmh == 200 and m._shown_speed() == 124, "200 km/h is 124 mph")
+	ok(kmh == 200 and m._shown_speed() == 124 and m.speed * m.DIAL < 201.0, "200 km/h is 124 mph")
 	# Boss levels go up and never leave the list
 	var last_grade := 0
 	for lv: Dictionary in GD.LEVELS:

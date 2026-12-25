@@ -18,7 +18,7 @@ const LobbyUI := preload("res://scripts/lobby_ui.gd")
 
 const SITE := "example.com/games/rager/play" # the playable web game. The landing page is one step up, at /games/rager.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
-const PROTOCOL := 3
+const PROTOCOL := 4
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.
 const CATCH_UP := 16.0 # most extra speed for the player behind
 
@@ -311,14 +311,14 @@ func _build_track(race_seed: int) -> void:
 		track.append({"at": at, "kind": "energy", "x": m._lane_center(r.randi_range(0, 3)), "seed": 0.0})
 		at += r.randf_range(300.0, 400.0) * (1.0 + 0.8 * _worn(at))
 	var share := 0.2
-	while share * GameData.STAGE_COAST_DISTANCE < length and share < (2.0 if knockout else 0.9): # nothing mends you after 15 km
+	while share * GameData.STAGE_COAST_DISTANCE < length and share < (1.2 if knockout else 0.9): # nothing mends you after 9 km
 		track.append({"at": share * GameData.STAGE_COAST_DISTANCE, "kind": "view" if r.randf() < 0.5 else "repair", "x": m._lane_center(r.randi_range(0, 3)), "seed": 0.0})
 		share += 0.16
 	track.sort_custom(func(a, b): return a["at"] < b["at"])
 
-# A knockout gets harder the further you are: 0 at the start, 1 after 15 km.
+# A knockout gets harder the further you are: 0 at the start, 1 after 9 km.
 func _worn(at: float) -> float:
-	return clampf(at / 15000.0, 0.0, 1.0) if knockout else 0.0
+	return clampf(at / 9000.0, 0.0, 1.0) if knockout else 0.0
 
 func road_y(at: float) -> float:
 	return m.player_y - (at - m.distance - m.roll_dist) * PX
@@ -328,7 +328,7 @@ func road_at(y: float) -> float:
 
 # How far along the road the other car is right now, allowing for the trip its packet made.
 func rival_at() -> float:
-	return float(rival["d"]) + float(rival["speed"]) * 0.24 * clampf(clock - float(rival["t"]), 0.0, 1.0)
+	return float(rival["d"]) + float(rival["speed"]) * m.M_SPEED * clampf(clock - float(rival["t"]), 0.0, 1.0)
 
 func top_speed() -> float:
 	var gap := 0.0 if rival.is_empty() else rival_at() - float(m.distance)
@@ -357,7 +357,7 @@ func update_spawners(delta: float) -> void:
 	var gap := 0.0 if rival.is_empty() else rival_at() - float(m.distance)
 	var leading: bool = rival.is_empty() or gap < 0.0 or (gap == 0.0 and link != null and link.is_host)
 	var max_cars := 3 if progress < 0.45 else (4 if progress < 1.0 else 5)
-	m.spawn_timer -= delta
+	m.spawn_timer -= delta * m.PACE
 	if m.spawn_timer <= 0.0 and m.traffic.size() < max_cars:
 		if leading or not _rival_sees(ahead):
 			_spawn(progress, false)
@@ -365,7 +365,7 @@ func update_spawners(delta: float) -> void:
 		else:
 			m.spawn_timer = 0.3
 	if m.speed < 158.0:
-		m.rear_spawn_timer -= delta
+		m.rear_spawn_timer -= delta * m.PACE
 		if m.rear_spawn_timer <= 0.0 and m.traffic.size() < max_cars + 1:
 			if not leading or not _rival_sees(road_at(wb.end.y + 75.0)):
 				_spawn(progress, true)
@@ -407,10 +407,10 @@ func claim(tc: Dictionary) -> void:
 
 func move_mirror(tc: Dictionary, delta: float) -> void:
 	var age := clampf(clock - float(tc["net_t"]), 0.0, 1.0)
-	var want_y := road_y(float(tc["net_at"]) + float(tc["spd"]) * 0.24 * age)
+	var want_y := road_y(float(tc["net_at"]) + float(tc["spd"]) * m.M_SPEED * age)
 	var want_x := clampf(float(tc["net_x"]) + float(tc["vx"]) * age, m.ROAD_LEFT, m.ROAD_RIGHT)
 	var pull := minf(1.0, 10.0 * delta)
-	tc["y"] = lerpf(float(tc["y"]) + (float(m.speed) - float(tc["spd"])) * 2.45 * delta, want_y, pull)
+	tc["y"] = lerpf(float(tc["y"]) + (float(m.speed) - float(tc["spd"])) * m.PX_SPEED * delta, want_y, pull)
 	tc["x"] = lerpf(float(tc["x"]), want_x, pull)
 	tc["hit_cd"] = maxf(0.0, float(tc["hit_cd"]) - delta)
 
@@ -428,7 +428,7 @@ func left_view(tc: Dictionary) -> void:
 func _update_parked(delta: float) -> void:
 	for i in range(parked.size() - 1, -1, -1):
 		var tc: Dictionary = parked[i]
-		tc["at"] = float(tc["at"]) + float(tc["spd"]) * 0.24 * delta
+		tc["at"] = float(tc["at"]) + float(tc["spd"]) * m.M_SPEED * delta
 		if rival.is_empty():
 			parked.remove_at(i)
 			continue
@@ -504,7 +504,7 @@ func _glide(delta: float) -> void:
 	var want_x := clampf(float(rival["x"]) + float(rival["vx"]) * age, m.ROAD_LEFT, m.ROAD_RIGHT)
 	if absf(want_y - float(rival["sy"])) > 500.0:
 		rival["sy"] = want_y
-	rival["sy"] = lerpf(float(rival["sy"]) + (float(m.speed) - float(rival["speed"])) * 2.45 * delta, want_y, pull)
+	rival["sy"] = lerpf(float(rival["sy"]) + (float(m.speed) - float(rival["speed"])) * m.PX_SPEED * delta, want_y, pull)
 	rival["sx"] = lerpf(float(rival["sx"]), want_x, pull)
 	rival["spin"] = float(rival["spin"]) + 9.0 * delta if bool(rival["wrecked"]) else 0.0
 
@@ -649,7 +649,7 @@ func _put_car(b: StreamPeerBuffer, tc: Dictionary, at: float) -> void:
 	b.put_float(at)
 	b.put_float(float(tc["x"]))
 	b.put_float(float(tc["vx"]) if loose else 0.0)
-	b.put_float(minf(float(tc["spd"]), float(m.speed) - 340.0 / 2.45) if bool(tc["wrecked"]) else float(tc["spd"]))
+	b.put_float(minf(float(tc["spd"]), float(m.speed) - 340.0 / m.PX_SPEED) if bool(tc["wrecked"]) else float(tc["spd"]))
 	b.put_float(float(tc["spin"]))
 	b.put_float(float(tc["target_x"]))
 	b.put_u8(int(tc["arch"]))

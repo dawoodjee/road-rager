@@ -377,6 +377,53 @@ const STYLES := {
 		"land": "meadow",
 		"rough": 0.4,
 	},
+	# The other two thirds of OLD SCHOOL: over the water, then through the woods
+	"BRIDGE": {
+		"label": "BRIDGE",
+		"sand": Color("#3f86c9"),
+		"sand_dune": Color("#3a7dbd"),
+		"sand_wet": Color("#c9cdd4"),
+		"water_shallow": Color("#4f9fe0"),
+		"ocean_mid": Color("#3f8ad6"),
+		"ocean_azure": Color("#3378c6"),
+		"ocean_deep": Color("#2d6cb8"),
+		"foam": Color("#d9f0ff"),
+		"road": Color("#6f7480"),
+		"road_shoulder": Color("#565b66"),
+		"lane": Color("#ffffff"),
+		"palm_leaf": Color("#49a84a"),
+		"palm_dark": Color("#2c7a38"),
+		"palm_trunk": Color("#7a5230"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(0.8, 0.88, 0.96, 0.35),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+		"land": "bridge",
+		"rough": 0.4,
+	},
+	"WOODS": {
+		"label": "WOODS",
+		"sand": Color("#4a9a4e"),
+		"sand_dune": Color("#3f8a45"),
+		"sand_wet": Color("#3f8f45"),
+		"water_shallow": Color("#4f9fe0"),
+		"ocean_mid": Color("#3f8ad6"),
+		"ocean_azure": Color("#3378c6"),
+		"ocean_deep": Color("#2d6cb8"),
+		"foam": Color("#d9f0ff"),
+		"road": Color("#6f7480"),
+		"road_shoulder": Color("#565b66"),
+		"lane": Color("#ffffff"),
+		"palm_leaf": Color("#2f7d3c"),
+		"palm_dark": Color("#235f2e"),
+		"palm_trunk": Color("#7a5230"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(0.8, 0.88, 0.96, 0.35),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+		"land": "forest",
+		"rough": 0.4,
+	},
 	# The ocean roads of Africa, south to north
 	"PEAK": {
 		"label": "CLIFFS",
@@ -598,17 +645,17 @@ const STAGE_COAST_DISTANCE := 7500.0 # Longer, breathing coastal stage
 # A season is one long drive. Coasting starts with a qualifier inside a computer and a lap of the classic road.
 # Then it follows the most beautiful ocean roads of Africa up the east coast, so the sea is always on the right.
 const SEASON := {"number": 1, "name": "COASTING"}
-const QUALIFIERS := 4 # the stops before Africa
+const QUALIFIERS := 4 # the stops before Africa: a video game in which Jr learns to drive
 const LEG := 3000.0 # metres to the next road in endless mode
 
 # "at" is east and north in degrees, moved a little so that thumbs can tell the stops apart. "heat" is how hard it starts and ends: 0 is an empty morning road, 1 is rush hour.
 # "bends" is the shape of the road: how far it swings to the side and how long that takes, twice, in pixels.
 # Optional: cars (extra cars at once), oil (share of hazards that are oil), heavy and hot (how common trucks and hotheads are), cast (which cars drive here).
 const LEVELS := [
-	{"name": "FIRST BOOT", "place": "QUALIFIER 1", "look": "GRID", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0, "story": ["THE MACHINES TOOK YOUR LICENCE.", "WIN IT BACK."]},
-	{"name": "LAG SPIKE", "place": "QUALIFIER 2", "look": "GRID_SUN", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
-	{"name": "FINAL EXAM", "place": "QUALIFIER 3", "look": "GRID_LIME", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0, "who": "ufo"},
-	{"name": "OLD SCHOOL", "place": "THE CLASSIC", "look": "CLASSIC", "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic", "story": ["YOU PASSED. OUT OF THE COMPUTER,", "ONTO A REAL ROAD."]},
+	{"name": "SUNNY MILE", "place": "LESSON 1", "look": "VECTOR", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0, "story": ["JUSTICE RAGER JR CANNOT DRIVE.", "SO HE PLAYS A VIDEO GAME."]},
+	{"name": "PIXEL PIER", "place": "LESSON 2", "look": "PIXEL", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
+	{"name": "NIGHT SWIM", "place": "LESSON 3", "look": "SYNTH", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0, "who": "ufo"},
+	{"name": "OLD SCHOOL", "place": "LESSON 4", "look": "CLASSIC", "lands": ["CLASSIC", "BRIDGE", "WOODS"], "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic", "story": ["LAST LESSON, FROM 1984.", "AFTER THIS, REAL ROADS."]},
 	{"name": "CLIFF HANGER", "place": "CHAPMAN'S PEAK", "at": Vector2(18.4, -33.9), "look": "PEAK", "bends": [28.0, 1700.0, 10.0, 760.0], "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0},
 	{"name": "DEEP GREEN", "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0, "who": "blaze"},
 	{"name": "WET ROAD", "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92, "story": ["THEY SAID IT IS ALL IN THE CLOUD.", "NOW IT IS RAINING."]},

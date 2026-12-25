@@ -32,6 +32,10 @@ const MAX_HEARTS := 5.0
 const FLAT_TIRE_DURATION := 4.4
 const BOSS_INTRO_DURATION := 2.35
 const BEAM_HALF := 24.0
+const PACE := 0.8 # how fast the road goes by. Steering is not touched, so lower is easier.
+const PX_SPEED := 2.45 * PACE # screen pixels a second for each point of speed
+const M_SPEED := 0.24 * PACE # metres a second for each point of speed
+const DIAL := 0.6 # what the speedometer makes of it: about 200 km/h flat out, 260 with nitro
 const STORY_TIME := 6.0
 const COUNTDOWN_DURATION := 1.5 # after coming back from pause
 const RESULT_LOCK := 0.6 # ignore frantic taps when the result card appears
@@ -229,7 +233,7 @@ func _time_zone() -> String:
 	return Audience.zone_here()
 
 func _shown_speed() -> int:
-	return roundi(speed * (0.621371 if mph else 1.0))
+	return roundi(speed * DIAL * (0.621371 if mph else 1.0))
 
 func _vp() -> Vector2:
 	var sz := get_viewport_rect().size
@@ -265,9 +269,9 @@ func _is_dark() -> bool:
 func _style() -> Dictionary:
 	return GameData.STYLES.get(style_mode, GameData.STYLES["VECTOR"])
 
-# Behind the menu there is always a real coast, also while you are still in the qualifier.
+# Behind the menu you see the road you are about to drive.
 func _show_title_look() -> void:
-	style_mode = "COCO" if level < GameData.QUALIFIERS else str(GameData.LEVELS[level]["look"])
+	style_mode = str(GameData.LEVELS[level]["look"])
 
 func _roll_prop_kind(idx := -1) -> String:
 	# Subtle, sparse, scenic streetlights ONLY in dark mode (~1 every 9-10 props!)
@@ -459,6 +463,17 @@ func _next_leg() -> void:
 	score += 500 * leg
 	robots.plan_ahead()
 	_enter_road()
+
+# A road with "lands" passes through several of them.
+func _change_land(progress: float) -> void:
+	var lands: Array = level_rules.get("lands", [])
+	if endless or lands.is_empty():
+		return
+	var look := str(lands[mini(int(progress * lands.size()), lands.size() - 1)])
+	if look != style_mode:
+		style_mode = look
+		flash = 0.4 # soft: there are cars on the road
+		_seed_roadside()
 
 func _enter_road() -> void:
 	style_mode = _road()["look"]
@@ -1153,8 +1168,8 @@ func _step(delta: float) -> void:
 			_take_damage(0.2)
 		player_vx = -absf(player_vx) * 0.28
 
-	var px_per_sec := speed * 2.45
-	var step_dist := speed * 0.24 * delta
+	var px_per_sec := speed * PX_SPEED
+	var step_dist := speed * M_SPEED * delta
 	distance += step_dist
 	score += int(round(step_dist * 3.8))
 	scroll_offset = fmod(scroll_offset + px_per_sec * delta, 96.0)
@@ -1178,7 +1193,7 @@ func _step(delta: float) -> void:
 		if not is_ev:
 			drain *= float(car["draft_efficiency"])
 			speed = minf(max_spd + 18.0, speed + 30.0 * delta)
-	energy -= drain * delta
+	energy -= drain * PACE * delta
 	if regen_active:
 		energy += float(car["regen_rate"]) * 1.25 * delta
 		boost = minf(100.0, boost + 6.0 * delta)
@@ -1210,7 +1225,7 @@ func _process_dying(delta: float) -> void:
 	speed = maxf(0.0, speed - (115.0 if dying_is_wreck else 90.0) * delta)
 	sfx.set_engine(speed > 15.0, (speed / 320.0) * 0.5, _is_ev(), false, true)
 
-	var px_per_sec := speed * 2.45
+	var px_per_sec := speed * PX_SPEED
 	scroll_offset = fmod(scroll_offset + px_per_sec * dt, 96.0)
 	coast_phase += px_per_sec * dt
 	_scroll_roadside(px_per_sec * dt)
@@ -1301,8 +1316,8 @@ func _roll_over_line(delta: float) -> void:
 	speed = lerpf(speed, 90.0, minf(1.0, 1.6 * delta))
 	player_vx = 0.0
 	player_tilt = lerpf(player_tilt, 0.0, minf(1.0, 8.0 * delta))
-	var px := speed * 2.45
-	roll_dist += speed * 0.24 * delta
+	var px := speed * PX_SPEED
+	roll_dist += speed * M_SPEED * delta
 	scroll_offset = fmod(scroll_offset + px * delta, 96.0)
 	coast_phase += px * delta
 	_scroll_roadside(px * delta)
@@ -1347,6 +1362,8 @@ func _update_spawners(delta: float) -> void:
 		duel.update_spawners(delta)
 		return
 	var progress := clampf(distance / stage_len, 0.0, 1.0)
+	delta *= PACE # as many cars to the kilometre at any pace
+	_change_land(progress)
 
 	var heat := lerpf(level_heat.x, level_heat.y, progress)
 	if progress >= boss_at and not boss_intro_done:
@@ -2067,7 +2084,7 @@ func _drive_traffic(tc: Dictionary, i: int, delta: float) -> void:
 	if not bool(tc["wrecked"]) and not bool(tc.get("enraged", false)):
 		_follow_traffic(tc, delta)
 
-	var rel_spd := (speed - float(tc["spd"])) * 2.45
+	var rel_spd := (speed - float(tc["spd"])) * PX_SPEED
 	if bool(tc["wrecked"]):
 		rel_spd = maxf(rel_spd, 340.0)
 	tc["y"] = float(tc["y"]) + rel_spd * delta
@@ -2371,7 +2388,7 @@ func _part_traffic(a: Dictionary, b: Dictionary, delta: float) -> bool:
 
 # While you are wrecked or rolling over the line, traffic steers around you.
 func _pass_by(tc: Dictionary, delta: float) -> void:
-	tc["y"] = float(tc["y"]) + (speed - float(tc["spd"])) * 2.45 * delta
+	tc["y"] = float(tc["y"]) + (speed - float(tc["spd"])) * PX_SPEED * delta
 	if bool(tc["wrecked"]) or bool(tc.get("mirror", false)):
 		return
 	var hw := (PLAYER_W + float(tc["w"])) * 0.5 + 6.0
@@ -3833,43 +3850,35 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 		var on := car_id == ("volt_hatch" if ev else "pony_gt")
 		var rect := Rect2(66.0 if ev else 278.0, cy - 206.0, 196.0, 214.0)
 		tap_buttons["pick_ev" if ev else "pick_gas"] = rect
-		if on:
-			for k in 4: # viewfinder corners
-				var c := rect.position + Vector2(rect.size.x * float(k % 2), rect.size.y * floorf(k / 2.0))
-				var d := Vector2(1.0 if k % 2 == 0 else -1.0, 1.0 if k < 2 else -1.0)
-				for piece: Vector2 in [Vector2(30.0, 6.0), Vector2(6.0, 30.0)]:
-					draw_rect(Rect2(c + Vector2(3, 3), piece * d).abs(), Color(INK, 0.7))
-					draw_rect(Rect2(c, piece * d).abs(), CREAM)
 		var x := rect.get_center().x
 		var big := 1.32 if on else 1.0
 		_draw_car_shape(x, cy - 118.0 + (sin(wave_time * 5.0) * 1.5 if on else 0.0), 42.0 * big, 76.0 * big, car["body_color"], car["accent_color"], 0.0, true, ev, "cyber" if ev else "muscle", true, on)
-		_say(Vector2(rect.position.x, cy - 26.0), "EV" if ev else "GAS", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 24 if on else 18, CREAM if on else MIST, true)
+		if not on:
+			draw_rect(Rect2(x - 26.0, cy - 160.0, 58.0, 90.0), Color(_style()["road"], 0.5))
+		_say(Vector2(rect.position.x, cy - 34.0), "EV" if ev else "GAS", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 24 if on else 18, SUN if on else MIST, true)
 
 	# The next stretch of road
 	var lv: Dictionary = GameData.LEVELS[level]
 	var strip := Rect2(124.0, cy + 34.0, 292.0, 104.0)
 	tap_buttons["map"] = strip
-	_pixel_box(Rect2(strip.position + Vector2(0.0, 5.0), strip.size), INK.darkened(0.4), INK)
-	_pixel_box(strip, INK, CREAM)
-	_say(Vector2(strip.position.x, strip.position.y + 32.0), "%d %s" % [level + 1, lv["place"]], HORIZONTAL_ALIGNMENT_CENTER, strip.size.x, 15, SUN)
-	_say(Vector2(strip.position.x + 14.0, strip.position.y + 58.0), str(lv["name"]), HORIZONTAL_ALIGNMENT_CENTER, strip.size.x - 28.0, 25, CREAM)
-	_draw_level_stars(W * 0.5, strip.position.y + 80.0, save.level_stars(level), 10.0)
+	_say(Vector2(strip.position.x, strip.position.y + 46.0), str(lv["name"]), HORIZONTAL_ALIGNMENT_CENTER, strip.size.x, 27, CREAM, true)
+	_draw_level_stars(W * 0.5, strip.position.y + 72.0, save.level_stars(level), 10.0)
 	for go in 2:
 		var to := level - 1 if go == 0 else level + 1
 		if to < 0 or to >= GameData.LEVELS.size() or not save.level_open(to):
 			continue
 		var box := Rect2(56.0 if go == 0 else 424.0, cy + 50.0, 60.0, 72.0)
-		_draw_button("lvl_prev" if go == 0 else "lvl_next", box, "", INK_SOFT)
+		tap_buttons["lvl_prev" if go == 0 else "lvl_next"] = box
 		var c := box.get_center()
 		var d := -1.0 if go == 0 else 1.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2(17.0 * d, 0.0), c + Vector2(-13.0 * d, -22.0), c + Vector2(-13.0 * d, 22.0)]), INK)
 		draw_colored_polygon(PackedVector2Array([c + Vector2(11.0 * d, 0.0), c + Vector2(-9.0 * d, -15.0), c + Vector2(-9.0 * d, 15.0)]), CREAM)
 
 	var two_up: bool = duel.available()
 	_draw_button("start", Rect2(56.0, cy + 162.0, 292.0 if two_up else 428.0, 88.0), "RACE", CORAL, CREAM, INK, 44)
 	if two_up:
 		_draw_button("vs_open", Rect2(360.0, cy + 162.0, 124.0, 88.0), "2P", TEAL, CREAM, INK, 34)
-	_draw_sound_button(Rect2(56.0, cy + 274.0, 68.0, 60.0))
-	_say(Vector2(140.0, cy + 312.0), "BEST %06d" % int(save.data["best_score"]), HORIZONTAL_ALIGNMENT_CENTER, 344.0, 22, CREAM, true)
+	_draw_sound_button(Rect2(236.0, cy + 274.0, 68.0, 60.0))
 	_draw_version()
 	if updates != null and updates.newest != "": # one quiet line, no pop-up
 		var note := Rect2(130.0, cy + 350.0, 280.0, 48.0)

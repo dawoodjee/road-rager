@@ -7,6 +7,7 @@ extends RefCounted
 const PROPS := {
 	"beach": {"palm": 45, "bush": 23, "palm_small": 16, "rock": 10, "umbrella": 6},
 	"grid": {"wire_palm": 55, "cube": 45},
+	"bridge": {"water": 100},
 	"meadow": {"tree": 62, "bush": 30, "rock": 8},
 	"cliff": {"bush": 38, "protea": 40, "rock": 22},
 	"forest": {"tree": 70, "bush": 22, "palm_small": 8},
@@ -45,6 +46,10 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 	match land(pal):
 		"grid":
 			_grid(pal, wb.position.x, m.ROAD_LEFT + 60.0, wb)
+		"bridge":
+			m.draw_rect(Rect2(wb.position.x, wb.position.y, m.ROAD_LEFT + 60.0 - wb.position.x, wb.size.y), pal["ocean_mid"])
+			_ripples(pal, wb.position.x, m.ROAD_LEFT - 34.0, wb)
+			_rail(pal, m.ROAD_LEFT - 13.0, wb)
 		"meadow": # mown stripes
 			_stripes(pal["sand_dune"], 96.0, wb, m.ROAD_LEFT + 60.0)
 		"cliff": # a rock face in layers, lit from the sea
@@ -68,6 +73,20 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 			for y: float in _rows(34.0, wb):
 				m.draw_line(Vector2(x + m.bend_at(y), y), Vector2(x + 34.0 + m.bend_at(y), y), pal["sand_dune"], 2.0)
 
+# A steel rail with posts, and its shadow on the water.
+func _rail(pal: Dictionary, x: float, wb: Rect2) -> void:
+	m.strip(x + 6.0, 16.0, Color(0.05, 0.1, 0.25, 0.25), wb)
+	m.strip(x, 13.0, pal["sand_wet"], wb)
+	for y: float in _rows(44.0, wb):
+		m.draw_rect(Rect2(x + 2.0 + m.bend_at(y), y, 9.0, 5.0), pal["sand_wet"].darkened(0.3))
+
+# Short light lines on open water.
+func _ripples(pal: Dictionary, from: float, to: float, wb: Rect2) -> void:
+	for y: float in _rows(58.0, wb):
+		var n := absi(int(roundf((y - m.coast_phase) / 58.0))) * 37
+		var at := from + fposmod(float(n) * 1.7, maxf(1.0, to - from - 24.0))
+		m.draw_rect(Rect2(at, y, 22.0, 3.0), pal["water_shallow"])
+
 # Right of the road, over the beach and the sea.
 func draw_right(pal: Dictionary, wb: Rect2) -> void:
 	var x: float = m.ROAD_RIGHT
@@ -81,6 +100,10 @@ func draw_right(pal: Dictionary, wb: Rect2) -> void:
 					line.append(Vector2(m.bend_at(y) + x + 26.0 + 30.0 * float(i) + sin(wy * 0.022 + m.wave_time * 1.6 + float(i) * 0.8) * 9.0, y))
 				if line.size() > 1:
 					m.draw_polyline(line, Color(pal["water_shallow"], maxf(0.15, 0.85 - 0.16 * float(i))), 2.5)
+		"bridge":
+			m.draw_rect(Rect2(x - 60.0, wb.position.y, wb.end.x - x + 60.0, wb.size.y), pal["ocean_mid"])
+			_ripples(pal, x + 30.0, wb.end.x, wb)
+			_rail(pal, x, wb)
 		"cliff", "city": # a low wall between the road and the drop
 			var stone: Color = pal["wall"]
 			m.strip(x - 2.0, 15.0, stone.darkened(0.45), wb)
