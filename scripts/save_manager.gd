@@ -26,6 +26,7 @@ const DEFAULTS := {
 	"best_score": 0,
 	"best_stars": 0,
 	"best_time_ms": 0,
+	"best_endless_m": 0,
 	"stages_cleared": 0,
 	"level": 0, # the one picked last
 	"levels": "", # stars per level, one digit each
@@ -200,8 +201,11 @@ func record_run(run: Dictionary) -> Dictionary:
 	_add("total_near_misses", int(run["near_misses"]))
 	_add("total_takedowns", int(run["takedowns"]))
 
-	var new_best := score > int(data["best_score"])
-	if new_best:
+	var endless := bool(run.get("endless", false)) # has its own best, in metres
+	var new_best := int(run["distance_m"]) > int(data["best_endless_m"]) if endless else score > int(data["best_score"])
+	if endless and new_best:
+		data["best_endless_m"] = mini(int(run["distance_m"]), BIG)
+	elif new_best:
 		data["best_score"] = mini(score, BIG)
 	data["best_stars"] = maxi(int(data["best_stars"]), int(run["stars"]))
 	var level := int(run.get("level", -1))
@@ -214,8 +218,8 @@ func record_run(run: Dictionary) -> Dictionary:
 			data["best_time_ms"] = int(run["time_ms"])
 
 	enqueue_run({
-		"mode": "stage",
-		"stage_id": "coast_%02d" % (maxi(level, 0) + 1),
+		"mode": "endless" if endless else "stage",
+		"stage_id": "coast_endless" if endless else "coast_%02d" % (maxi(level, 0) + 1),
 		"car_id": run["car_id"],
 		"powertrain": run["team"],
 		"score": score,

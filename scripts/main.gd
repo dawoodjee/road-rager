@@ -110,6 +110,11 @@ var countdown_timer := 0.0
 var result_time := 0.0
 var finish_roll := 0.0
 var roll_dist := 0.0
+var endless := false # one road after the other, until you are out
+var leg := 0 # how many roads are behind you
+var trip := 0.0 # and how many metres that was
+var gate_y := INF # the gate you just drove through
+var flash := 0.0 # light that hides the change of land
 var slowmo_timer := 0.0 # real seconds left of slow motion
 var _golden_pal := {}
 var _golden_at := -1.0
@@ -331,7 +336,7 @@ var bend_turn := 0.0
 func bend_at(y: float) -> float:
 	if state == State.TITLE or state == State.LOBBY or state == State.MAP:
 		return 0.0
-	var b: Array = GameData.LEVELS[level]["bends"]
+	var b: Array = _road()["bends"]
 	var ease_in := smoothstep(0.0, 260.0, distance) * smoothstep(0.0, 260.0, stage_len - distance)
 	var wy := y - coast_phase
 	return ease_in * (float(b[0]) * sin(wy * TAU / float(b[1])) + float(b[2]) * sin(wy * TAU / float(b[3]) + 1.0))
@@ -404,12 +409,57 @@ func _pick_level(i: int) -> void:
 	_seed_roadside()
 	save.data["level"] = i
 
+# The road under the wheels: the chosen level, or in endless mode the next coast road up Africa.
+func _road() -> Dictionary:
+	if endless:
+		return GameData.LEVELS[GameData.QUALIFIERS + leg % (GameData.LEVELS.size() - GameData.QUALIFIERS)]
+	return GameData.LEVELS[level]
+
+func _endless_rules() -> Dictionary:
+	var rules := _road().duplicate()
+	var start := minf(0.15 + 0.17 * float(leg), 1.2)
+	rules.merge({"length": GameData.LEG, "heat": [start, minf(start + 0.25, 1.4)], "boss": minf(2.0 + 0.5 * float(leg), 6.0), "cars": mini(int(leg / 3.0), 3)}, true)
+	return rules
+
+func total_distance() -> float:
+	return trip + distance
+
+# Through the gate: a new road, a little harder, with everything on it still where it was.
+func _next_leg() -> void:
+	trip += stage_len
+	leg += 1
+	gate_y = _finish_y()
+	level_rules = _endless_rules()
+	level_heat = Vector2(level_rules["heat"][0], level_rules["heat"][1])
+	style_mode = level_rules["look"]
+	distance = maxf(0.0, distance - stage_len)
+	last_pickup_dist = 0.0
+	next_emergency_dist = 1350.0
+	next_service_dist = rng.randf_range(700.0, 1100.0)
+	quarter = 0
+	repair_spawned = leg % 2 == 1 # a repair crate on every second road only
+	boss_intro_done = bool(boss.get("active", false)) # one boss at a time: an unbeaten one comes along
+	energy = minf(100.0, energy + maxf(0.0, 24.0 - 4.0 * float(leg)))
+	score += 500 * leg
+	flash = 1.0
+	_seed_roadside()
+	robots.plan_ahead()
+	takedown_banner_text = str(level_rules["place"])
+	takedown_banner_sub = "ROAD %d" % (leg + 1)
+	takedown_banner_timer = 2.4
+	sfx.play_win()
+
 # `classic` is the plain 7.5 km road that two players race on.
-func _start_run(run_seed := -1, classic := false) -> void:
+func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	_close_sound()
 	if audience != null:
 		audience.race_ended("quit") # started over from the pause menu
-	var lv: Dictionary = GameData.LEVELS[level]
+	endless = forever and not classic
+	leg = 0
+	trip = 0.0
+	gate_y = INF
+	flash = 0.0
+	var lv: Dictionary = _endless_rules() if endless else GameData.LEVELS[level]
 	level_rules = {} if classic else lv
 	level_heat = Vector2(0.0, 1.0) if classic else Vector2(lv["heat"][0], lv["heat"][1])
 	stage_len = GameData.STAGE_COAST_DISTANCE if classic else float(lv["length"])
@@ -620,7 +670,7 @@ func _again() -> void:
 	if duel.versus:
 		duel.again()
 	else:
-		_start_run()
+		_start_run(-1, false, endless)
 
 func _go_home() -> void:
 	if audience != null:
@@ -628,6 +678,7 @@ func _go_home() -> void:
 	duel.leave()
 	_close_sound()
 	state = State.TITLE
+	endless = false
 	_show_title_look()
 	_seed_roadside()
 	if updates != null:
@@ -744,6 +795,8 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 					_start_run()
 				"map":
 					state = State.MAP
+				"endless":
+					_start_run(-1, false, true)
 				"title":
 					state = State.TITLE
 				"lvl_prev":
@@ -808,7 +861,7 @@ const NUMBERS := {"player_x": 270.0, "player_y": 720.0, "player_vx": 0.0, "playe
 	"dying_timer": 0.0, "dying_spin": 0.0, "dying_spin_vel": 0.0, "boss_intro_timer": 0.0, "countdown_timer": 0.0, "invuln_timer": 0.0, "scrape_timer": 0.0,
 	"flat_tire_timer": 0.0, "oil_slip_timer": 0.0, "scroll_offset": 0.0, "coast_phase": 0.0, "wave_time": 0.0, "run_time": 0.0, "result_time": 0.0,
 	"spawn_timer": 1.0, "rear_spawn_timer": 1.0, "hazard_timer": 3.0, "pickup_timer": 3.0, "next_service_dist": 900.0, "drag_throttle": 0.3,
-	"stage_len": 7500.0, "boss_at": 0.8, "long_view_timer": 0.0, "damage_flash": 0.0, "next_emergency_dist": 1400.0, "last_pickup_dist": 0.0}
+	"trip": 0.0, "flash": 0.0, "stage_len": 7500.0, "boss_at": 0.8, "long_view_timer": 0.0, "damage_flash": 0.0, "next_emergency_dist": 1400.0, "last_pickup_dist": 0.0}
 
 var _tick_done := true
 var _errors_seen := 0
@@ -859,7 +912,7 @@ func _repair() -> void:
 		car_id = "volt_hatch"
 	level = clampi(level, 0, GameData.LEVELS.size() - 1)
 	if not GameData.STYLES.has(style_mode):
-		style_mode = GameData.LEVELS[level]["look"]
+		style_mode = _road()["look"]
 	if stage_len < 500.0:
 		stage_len = GameData.STAGE_COAST_DISTANCE
 	save.mend()
@@ -1121,7 +1174,10 @@ func _step(delta: float) -> void:
 
 	if state == State.PLAYING:
 		if distance >= stage_len:
-			_finish_run(true, "FINISH!")
+			if endless:
+				_next_leg()
+			else:
+				_finish_run(true, "FINISH!")
 		elif energy <= 0.0:
 			_begin_dying(false, "0% BATT" if is_ev else "NO FUEL")
 
@@ -1207,12 +1263,13 @@ func _finish_run(cleared: bool, reason := "") -> void:
 		"team": team,
 		"score": score,
 		"time_ms": int(run_time * 1000.0),
-		"distance_m": int(distance),
+		"distance_m": int(total_distance()),
 		"near_misses": near_misses,
 		"takedowns": takedowns,
 		"energy_pct": energy,
 		"stars": stars.count(true),
-		"level": level if not level_rules.is_empty() else -1,
+		"endless": endless,
+		"level": level if not level_rules.is_empty() and not endless else -1,
 	})
 
 # The race is already won and saved. The car just rolls on under the banner for a moment.
@@ -1245,6 +1302,9 @@ func _star_time(i: int) -> float:
 
 func _scroll_roadside(dy: float) -> void:
 	var wb := _world_bounds()
+	gate_y += dy
+	if gate_y > wb.end.y + 160.0:
+		gate_y = INF
 	var bot_limit := wb.end.y + 120.0
 	var top_seed := wb.position.y - 90.0
 	for item in roadside_items:
@@ -2307,6 +2367,7 @@ func _add_popup(x: float, y: float, text: String, col: Color, bubble: bool) -> v
 	})
 
 func _update_fx(delta: float, px_per_sec: float) -> void:
+	flash = maxf(0.0, flash - delta * 2.2)
 	for i in range(sparks.size() - 1, -1, -1):
 		var sp: Dictionary = sparks[i]
 		sp["x"] = float(sp["x"]) + float(sp["vx"]) * delta
@@ -2393,6 +2454,8 @@ func _draw() -> void:
 	_draw_popups()
 
 	_set_ui_transform()
+	if flash > 0.0:
+		draw_rect(_full_rect(), Color(CREAM, flash))
 	_draw_rain()
 	_draw_speed_lines()
 	_draw_damage_vignette()
@@ -2591,9 +2654,14 @@ func _finish_y() -> float:
 
 # A banner over the road, one poles-width past the painted line. Cars pass underneath.
 func _draw_finish_banner() -> void:
-	if state == State.TITLE or state == State.MAP or state == State.LOBBY or stage_len - distance > 420.0:
+	if state == State.TITLE or state == State.MAP or state == State.LOBBY:
 		return
-	var y := _finish_y() - 46.0
+	if stage_len - distance <= 420.0:
+		_draw_gate(_finish_y() - 46.0)
+	if is_finite(gate_y):
+		_draw_gate(gate_y - 46.0)
+
+func _draw_gate(y: float) -> void:
 	_on_bend(y)
 	draw_rect(Rect2(ROAD_LEFT - 12.0, y + 26.0, ROAD_W + 24.0, 10.0), Color(0, 0, 0, 0.2))
 	for x: float in [ROAD_LEFT - 12.0, ROAD_RIGHT + 12.0]:
@@ -2603,7 +2671,7 @@ func _draw_finish_banner() -> void:
 	draw_rect(Rect2(ROAD_LEFT - 12.0, y, ROAD_W + 24.0, 26.0), Color("#0f172a"))
 	draw_rect(Rect2(ROAD_LEFT - 12.0, y, (ROAD_W + 24.0) * 0.5, 3.0), Color("#22d3ee"))
 	draw_rect(Rect2(W * 0.5, y, (ROAD_W + 24.0) * 0.5, 3.0), Color("#f97316"))
-	_say(Vector2(ROAD_LEFT, y + 21.0), "FINISH", HORIZONTAL_ALIGNMENT_CENTER, ROAD_W, 17, Color("#f8fafc"))
+	_say(Vector2(ROAD_LEFT, y + 21.0), "NEXT ROAD" if endless else "FINISH", HORIZONTAL_ALIGNMENT_CENTER, ROAD_W, 17, Color("#f8fafc"))
 
 # One small sailboat now and then. Decoration only, placed from the scroll position.
 func _draw_boats(pal: Dictionary, y_top: float, span_h: float) -> void:
@@ -3721,7 +3789,10 @@ func _draw_map() -> void:
 	_say(Vector2(16.0, cy + 134.0), str(lv["name"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, CREAM, true)
 	_draw_star(26.0, cy + 160.0, 10.0, true)
 	_say(Vector2(44.0, cy + 167.0), "%d/%d" % [total, GameData.LEVELS.size() * 3], HORIZONTAL_ALIGNMENT_LEFT, 150.0, 18, CREAM, true)
-	_draw_button("title", Rect2(170.0, cy + 318.0, 200.0, 62.0), "BACK", INK_SOFT, CREAM, INK, 22)
+	_draw_button("title", Rect2(56.0, cy + 318.0, 150.0, 70.0), "BACK", INK_SOFT, CREAM, INK, 22)
+	_draw_button("endless", Rect2(222.0, cy + 318.0, 262.0, 70.0), "ENDLESS", CORAL, CREAM, INK, 30)
+	if int(save.data["best_endless_m"]) > 0:
+		_say(Vector2(222.0, cy + 414.0), "BEST %.1f KM" % (float(save.data["best_endless_m"]) / 1000.0), HORIZONTAL_ALIGNMENT_CENTER, 262.0, 15, SUN, true)
 
 # ─── SOUND PANEL ──────────────────────────────────────────────────────────────
 
@@ -3820,16 +3891,19 @@ func _draw_result_overlay() -> void:
 
 	var title: String = duel.result_title() if duel.versus else "FINISH!" if won else (fail_reason if fail_reason != "" else "OUT")
 	if not duel.versus:
-		_say(Vector2(66.0, cy - 228.0), "%d %s" % [level + 1, GameData.LEVELS[level]["name"]], HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 16, MIST)
+		_say(Vector2(66.0, cy - 228.0), "ENDLESS" if endless else "%d %s" % [level + 1, GameData.LEVELS[level]["name"]], HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 16, MIST)
 	_say(Vector2(66.0, cy - 176.0), title, HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 46, SUN if won else CORAL)
-	for i in 3:
+	if endless:
+		_say(Vector2(66.0, cy - 88.0), "%.1f KM" % (total_distance() / 1000.0), HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 58, CREAM)
+		_say(Vector2(66.0, cy - 52.0), "%s   ROAD %d" % [_road()["place"], leg + 1], HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 16, MIST)
+	for i in 0 if endless else 3:
 		var pop := clampf((result_time - _star_time(i)) / 0.16, 0.0, 1.0)
 		var lit := stars[i] and pop > 0.0
 		var sx := W * 0.5 + float(i - 1) * 100.0
 		_draw_star(sx, cy - 118.0, 34.0 + (12.0 * (1.0 - pop) if lit else 0.0), lit)
 		_draw_star_goal(i, sx, cy - 62.0, CREAM if stars[i] else Color("#6b7aa0"))
 	_say(Vector2(66.0, cy - 2.0), "%06d" % score, HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 40, CREAM)
-	var note := "%.1f KM   KO %d" % [distance / 1000.0, takedowns]
+	var note := "BEST %.1f KM   KO %d" % [float(save.data["best_endless_m"]) / 1000.0, takedowns] if endless else "%.1f KM   KO %d" % [distance / 1000.0, takedowns]
 	if bool(last_run_summary.get("new_best", false)):
 		_say(Vector2(66.0, cy + 26.0), "NEW BEST!", HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 18, TEAL.lightened(0.2))
 	else:

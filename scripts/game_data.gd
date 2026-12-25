@@ -587,6 +587,7 @@ const STAGE_COAST_DISTANCE := 7500.0 # Longer, breathing coastal stage
 # Then it follows the most beautiful ocean roads of Africa up the east coast, so the sea is always on the right.
 const SEASON := {"number": 1, "name": "COASTING"}
 const QUALIFIERS := 4 # the stops before Africa
+const LEG := 3000.0 # metres to the next road in endless mode
 
 # "at" is east and north in degrees, moved a little so that thumbs can tell the stops apart. "heat" is how hard it starts and ends: 0 is an empty morning road, 1 is rush hour.
 # "bends" is the shape of the road: how far it swings to the side and how long that takes, twice, in pixels.

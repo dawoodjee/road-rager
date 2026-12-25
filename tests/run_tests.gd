@@ -37,6 +37,7 @@ func _initialize() -> void:
 		"levels": test_levels()
 		"break": await test_break()
 		"audience": test_audience()
+		"endless": test_endless()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -1602,3 +1603,87 @@ func test_audience() -> void:
 	m.audience = null
 	done(m)
 	DirAccess.remove_absolute(file)
+
+# One road after the other, until you are out.
+func test_endless() -> void:
+	if shard > 0:
+		var roads := 0
+		var km := 0.0
+		var secs := 0.0
+		for run in 8:
+			var m := game(run, "pony_gt" if run % 2 else "volt_hatch")
+			m._start_run(run + shard * 40, false, true)
+			var r := RandomNumberGenerator.new()
+			r.seed = run
+			var lane := 1
+			var t := 0
+			while m.state != m.State.EMPTY and t < 60 * 900:
+				if m.state == m.State.PLAYING:
+					if t % 28 == 0:
+						lane = pick_lane(m) if r.randf() < 0.85 else r.randi_range(0, 3)
+					steer(m, lane)
+					if m.boost >= 99.0 and r.randf() < 0.01:
+						m._try_activate_boost()
+				m._process(DT)
+				t += 1
+				if t % 600 == 0:
+					ok(sane(m), "endless stays sane")
+			ok(m.state == m.State.EMPTY, "every endless race ends some time")
+			ok(m.repairs == 0, "and never needs a repair")
+			roads += m.leg + 1
+			km += m.total_distance() / 1000.0
+			secs += t * DT
+			done(m)
+		print("BOT endless: %.1f roads, %.1f km, %.0f s on average" % [roads / 8.0, km / 8.0, secs / 8.0])
+		ok(roads >= 16, "a casual driver sees at least two roads")
+		return
+
+	var m := game()
+	m.save.data["best_endless_m"] = 0
+	m.save.data["best_score"] = 77
+	m.level = 1
+	m._start_run(5, false, true)
+	ok(m.endless and m.style_mode == GD.LEVELS[GD.QUALIFIERS]["look"] and m.stage_len == GD.LEG, "endless starts on the first coast road")
+	var seen := {}
+	var last_heat := -1.0
+	for i in 18: # more than twice around
+		seen[m.style_mode] = true
+		ok(m.level_heat.x >= last_heat and m.level_heat.y < 1.41, "road %d is not easier" % (i + 1))
+		last_heat = m.level_heat.x
+		m.hearts = 5.0
+		m.energy = 90.0
+		m.boss_intro_done = true
+		m.robots.robots.clear()
+		m.distance = m.stage_len - 2.0
+		var before: int = m.leg
+		var cars: int = m.traffic.size()
+		for t in 60:
+			m.invuln_timer = 1.0
+			m._process(DT)
+			if m.leg > before:
+				break
+		ok(m.leg == before + 1 and m.state == m.State.PLAYING and m.distance < 5.0, "gate %d leads on" % (i + 1))
+		ok(is_finite(m.gate_y) and m.gate_y < m.player_y + 60.0 and m.traffic.size() >= cars - 1, "the gate and the cars stay where they were")
+		steps(m, 0.4)
+	ok(seen.size() == 8, "all eight coast roads come by")
+	ok(m.total_distance() > 18.0 * GD.LEG and m.repairs == 0, "the metres add up")
+	# An unbeaten boss comes along, and no second one joins
+	m._spawn_stage_boss()
+	m.boss["from_behind_intro"] = false
+	m.distance = m.stage_len - 1.0
+	m.invuln_timer = 3.0
+	steps(m, 0.3)
+	ok(m.boss["active"] and m.boss_intro_done, "an unbeaten boss follows you through the gate")
+	# The end
+	m._finish_run(false, "WRECKED")
+	var best: int = m.save.data["best_endless_m"]
+	ok(m.state == m.State.EMPTY and best == int(m.total_distance()) and m.last_run_summary["new_best"], "the best distance is kept")
+	ok(m.save.data["best_score"] == 77 and m.save.level_stars(1) == 0, "scores and stars of the levels are left alone")
+	ok("\"mode\":\"endless\"" in JSON.stringify(m.save.sync_queue[-1]), "and it is reported as endless")
+	m._again()
+	ok(m.endless and m.leg == 0 and m.trip == 0.0, "AGAIN is endless again")
+	m._go_home()
+	ok(not m.endless, "home ends it")
+	m._start_run(5)
+	ok(not m.endless and m.stage_len == GD.LEVELS[1]["length"] and m.style_mode == GD.LEVELS[1]["look"], "and a normal race is normal")
+	done(m)

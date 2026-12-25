@@ -184,7 +184,7 @@ func _tell_race() -> void:
 		_send()
 
 func race_started(friend: bool) -> void:
-	current = {"race": _random(), "level": 0 if friend else int(m.level) + 1, "look": m.style_mode, "car": m.car_id, "team": m._current_car()["team"], "friend": friend, "result": "left"}
+	current = {"race": _random(), "level": 0 if friend else 100 if m.endless else int(m.level) + 1, "look": m.style_mode, "car": m.car_id, "team": m._current_car()["team"], "friend": friend, "result": "left"}
 	nitros = 0
 	_tell_race()
 
@@ -192,7 +192,7 @@ func race_ended(result: String, reason := "") -> void:
 	if current.is_empty():
 		return
 	current.merge({
-		"result": result, "reason": reason.replace("%", " percent"), "seconds": int(m.run_time), "progress": int(clampf(m.distance / m.stage_len, 0.0, 1.0) * 100.0),
+		"result": result, "reason": reason.replace("%", " percent"), "seconds": int(m.run_time), "progress": int(clampf(m.distance / m.stage_len, 0.0, 1.0) * 100.0) if not m.endless else mini(100, m.leg * 10),
 		"stars": m.stars.count(true) if result == "won" else 0, "takedowns": m.takedowns, "near_misses": m.near_misses, "nitros": nitros, "crashes": m.crashes, "boss": 2 if m.boss_defeated else 1 if m.boss_spawned else 0, "fps": int(Engine.get_frames_per_second()),
 	}, true)
 	if not on_page:

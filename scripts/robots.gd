@@ -49,9 +49,14 @@ func start() -> void:
 	weapon = ""
 	ammo = 0
 	drone_time = 0.0
+	plan_ahead()
+
+# Who turns up on this road, and when.
+func plan_ahead() -> void:
+	plan.clear()
 	# Well before the boss, so that you can meet it armed. The first two levels have only cleaners.
 	var marks: Array = [[0.2, "cleaner"], [0.72, "cleaner"]]
-	if m.level >= 2 or m.level_rules.is_empty():
+	if m.level_rules.is_empty() or (m.leg >= 1 if m.endless else m.level >= 2):
 		marks.append([0.45, "police"])
 		if m.stage_len > 5600.0:
 			marks.append([0.92, "police"])
