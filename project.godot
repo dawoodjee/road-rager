@@ -6,7 +6,7 @@ config_version=5
 [application]
 
 config/name="Road Rager"
-config/version="0.2.11.0"
+config/version="0.2.12.0"
 config/description="Modern portrait highway combat racer — Gas vs. Electric."
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")

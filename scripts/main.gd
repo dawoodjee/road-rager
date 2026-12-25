@@ -31,6 +31,8 @@ const LONG_VIEW_DURATION := 11.0
 const MAX_HEARTS := 5.0
 const FLAT_TIRE_DURATION := 4.4
 const BOSS_INTRO_DURATION := 2.35
+const BEAM_HALF := 24.0
+const STORY_TIME := 6.0
 const COUNTDOWN_DURATION := 1.5 # after coming back from pause
 const RESULT_LOCK := 0.6 # ignore frantic taps when the result card appears
 const MAX_STEP := 1.0 / 30.0 # physics never takes a bigger step than this
@@ -1398,7 +1400,7 @@ func _update_spawners(delta: float) -> void:
 	if distance >= next_service_dist and not boss_alive:
 		next_service_dist = distance + rng.randf_range(1300.0, 1900.0)
 		if progress < boss_at - 0.08:
-			_spawn_service("ambulance" if service_count % 2 == 0 else "police")
+			_spawn_service(["ambulance", "police", "fire"][service_count % 3])
 			service_count += 1
 
 func _spawn_emergency_scene() -> void:
@@ -1511,6 +1513,14 @@ func _drive_service(tc: Dictionary, delta: float) -> void:
 			sfx.play("siren_low" if tc["siren_low"] else "siren")
 	if bool(tc.get("enraged", false)):
 		return
+	tc["spray"] = maxf(0.0, float(tc.get("spray", 0.0)) - delta)
+	if str(tc["service"]) == "fire": # puts out the wrecks it passes
+		for other in traffic:
+			if bool(other.get("burning", false)) and absf(float(other["y"]) - float(tc["y"])) < 120.0:
+				other["burning"] = false
+				tc["spray"] = 0.6
+				tc["spray_at"] = Vector2(float(other["x"]) - float(tc["x"]), float(other["y"]) - float(tc["y"]))
+				_emit_smoke(float(other["x"]), float(other["y"]), 5, 13.0)
 	tc["spd"] = lerpf(float(tc["spd"]), maxf(speed + 130.0, 250.0), minf(1.0, 2.0 * delta))
 	var best := -1
 	var best_cost := INF
@@ -1531,11 +1541,16 @@ func _drive_service(tc: Dictionary, delta: float) -> void:
 			best = lane
 	tc["target_x"] = _lane_center(best)
 
+func _boss_who() -> String:
+	var who := str(level_rules.get("who", "car"))
+	return who if GameData.BOSSES.has(who) else "car"
+
 func _spawn_stage_boss() -> void:
 	boss_spawned = true
 	var wb := _world_bounds()
 	var boss_hp := float(level_rules.get("boss", 5.0))
 	var boss_is_ev := not _is_ev()
+	var who := _boss_who()
 	var from_behind := level % 2 == 0
 	var start_y := (wb.end.y + 85.0) if from_behind else (wb.position.y - 75.0)
 	var start_lane_x := _lane_center(0 if player_x > ROAD_LEFT + ROAD_W * 0.5 else 3)
@@ -1549,8 +1564,9 @@ func _spawn_stage_boss() -> void:
 		"x": start_lane_x,
 		"y": start_y,
 		"vx": 0.0,
-		"w": 40.0,
-		"h": 74.0,
+		"who": who,
+		"w": GameData.BOSSES[who]["w"],
+		"h": GameData.BOSSES[who]["h"],
 		"attack_cd": 1.9,
 		"telegraph": 0.0,
 		"lunge_dir": 0.0,
@@ -1614,7 +1630,11 @@ func _update_boss(delta: float) -> void:
 		boss["x"] = float(boss["x"]) + float(boss["vx"]) * delta
 		boss["vx"] = lerpf(float(boss["vx"]), 0.0, minf(1.0, 4.0 * delta))
 		boss["spin"] = lerpf(float(boss["spin"]), 0.0, minf(1.0, 7.0 * delta))
+	elif str(boss.get("who", "car")) == "ufo" and _fly_ufo(delta, anger):
+		pass
 	else:
+		if str(boss.get("who", "car")) == "blaze":
+			_leave_flames(delta)
 		boss["y"] = lerpf(float(boss["y"]), desired_y, minf(1.0, (2.3 + anger * 1.4) * delta))
 		boss["spin"] = clampf(float(boss["vx"]) / 520.0, -0.22, 0.22)
 
@@ -1687,8 +1707,60 @@ func _update_boss(delta: float) -> void:
 			boss["lunge_timer"] = 0.0
 			_take_damage(1.0)
 
+# Flames where the biker has been: harmless beside you, not in front of you.
+func _leave_flames(delta: float) -> void:
+	boss["flame_cd"] = float(boss.get("flame_cd", 0.5)) - delta
+	if float(boss["flame_cd"]) > 0.0 or float(boss["y"]) > player_y - 40.0:
+		return
+	boss["flame_cd"] = 0.42
+	var burning := 0
+	for hz in hazards:
+		burning += 1 if str(hz.get("kind", "")) == "fire" else 0
+	if burning < 6:
+		hazards.append({"kind": "fire", "x": float(boss["x"]), "y": float(boss["y"]) + 34.0, "r": 14.0, "seed": fx_rng.randf_range(0.0, TAU)})
+
+# Up ahead, stop, beam. True while it does that. Between two beams it drives beside you like any boss, and can be rammed.
+func _fly_ufo(delta: float, anger: float) -> bool:
+	var stage := int(boss.get("fly", 0))
+	if stage == 0:
+		boss["beam_cd"] = float(boss.get("beam_cd", 2.5)) - delta
+		boss["attack_cd"] = 9.0 # it never lunges
+		if float(boss["beam_cd"]) > 0.0:
+			return false
+		boss["fly"] = 1
+		boss["fly_t"] = 1.1
+		return true
+	boss["fly_t"] = float(boss.get("fly_t", 0.0)) - delta
+	boss["y"] = lerpf(float(boss["y"]), player_y - 250.0, minf(1.0, 3.6 * delta))
+	boss["spin"] = 0.0
+	boss["vx"] = 0.0
+	if stage == 1: # still following you
+		var half := float(boss["w"]) * 0.48 + 5.0
+		boss["x"] = move_toward(float(boss["x"]), clampf(player_x, ROAD_LEFT + half, ROAD_RIGHT - half), 300.0 * delta)
+		if float(boss["fly_t"]) <= 0.0:
+			boss["fly"] = 2
+			boss["fly_t"] = lerpf(0.75, 0.55, anger)
+			sfx.play_horn()
+	elif stage == 2: # stands still and warns
+		if float(boss["fly_t"]) <= 0.0:
+			boss["fly"] = 3
+			boss["fly_t"] = 0.55
+			boss["beam_hit"] = false
+			sfx.play_shunt()
+	else:
+		if not bool(boss.get("beam_hit", false)) and absf(player_x - float(boss["x"])) < BEAM_HALF + PLAYER_W * 0.3 and float(boss["y"]) < player_y:
+			boss["beam_hit"] = true
+			boost = maxf(0.0, boost - 25.0)
+			_take_damage(0.7)
+		if float(boss["fly_t"]) <= 0.0:
+			boss["fly"] = 0
+			boss["beam_cd"] = lerpf(5.5, 4.0, anger)
+	return true
+
 # A boss loses its first wheel at half its life and the second near the end.
 func _boss_wheels_gone() -> int:
+	if str(boss.get("who", "car")) != "car":
+		return 0
 	var left := float(boss["hp"]) / maxf(1.0, float(boss["max_hp"]))
 	return 2 if left <= 0.26 else (1 if left <= 0.5 else 0)
 
@@ -1705,6 +1777,8 @@ func _damage_boss(dmg: float) -> void:
 		boss["wheels_gone"] = int(boss.get("wheels_gone", 0)) + 1
 		_shed_parts(float(boss["x"]) + off.x, float(boss["y"]) + off.y, Color("#1f2937"), 1)
 		parts[-1]["kind"] = 0
+	if str(boss.get("who", "car")) != "car":
+		_shed_parts(float(boss["x"]), float(boss["y"]), Color("#8b96a8"), 1)
 	boss["fsd"] = false
 	hitstop_timer = 0.08
 	shake = maxf(shake, 12.0)
@@ -1725,9 +1799,13 @@ func _damage_boss(dmg: float) -> void:
 		_emit_sparks(float(boss["x"]), float(boss["y"]), 34, Color("#f97316"))
 		_emit_smoke(float(boss["x"]), float(boss["y"]), 8, 18.0)
 		_leave_boss_wreck()
-		takedown_banner_text = "BOSS KO!"
+		takedown_banner_text = str(GameData.BOSSES[_boss_who()]["name"]) + " KO!"
 		takedown_banner_sub = "+1500"
 		takedown_banner_timer = 1.6
+
+func _boss_shape(ev: bool) -> String:
+	var who := str(boss.get("who", "car"))
+	return who if who != "car" else ("cyber" if ev else "muscle")
 
 # The beaten boss stays on the road as a burning wreck.
 func _leave_boss_wreck() -> void:
@@ -1735,7 +1813,7 @@ func _leave_boss_wreck() -> void:
 	var ev := bool(boss.get("is_ev", false))
 	var side := 1.0 if bx >= player_x else -1.0
 	traffic.append({"x": bx, "y": float(boss["y"]), "target_x": bx, "vx": side * 150.0, "spin": 0.0, "spin_vel": side * 5.0, "shift_dir": 1, "can_shift": false, "shifted": false,
-		"telegraph": 0.0, "w": 40.0, "h": 74.0, "shape": "cyber" if ev else "muscle", "color": Color("#1f2937"), "roof": Color("#22d3ee") if ev else Color("#f59e0b"),
+		"telegraph": 0.0, "w": float(boss.get("w", 40.0)), "h": float(boss.get("h", 74.0)), "shape": _boss_shape(ev), "color": Color("#1f2937"), "roof": Color("#22d3ee") if ev else Color("#f59e0b"),
 		"team": "EV" if ev else "GAS", "arch": 6 if ev else 2, "hp": 0, "max_hp": 1, "heavy": true, "fsd": false, "hothead": false, "enraged": false, "chase_timer": 0.0, "ram_cd": 0.9,
 		"brake_flash": 0.0, "from_rear": false, "shunted_timer": 0.0, "wrecked": true, "burning": true, "spd": 60.0, "near_missed": true, "roasted": true, "hit_cd": 0.0})
 	_shed_parts(bx, float(boss["y"]), Color("#1f2937"), 9)
@@ -1794,7 +1872,7 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 
 			tc["knocked"] = 1.3 # until then, whatever it runs into hurts it too
 			var service := str(tc.get("service", ""))
-			if service == "ambulance" and not hit_from_behind:
+			if GameData.spared(tc) and not hit_from_behind:
 				score = maxi(0, score - 500)
 				combo = 0
 				_add_popup(float(tc["x"]), float(tc["y"]) - 46.0, "-500", CORAL, false)
@@ -1816,7 +1894,7 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 				tc["shunted_timer"] = 1.4
 				player_vx = -push_dir * 95.0
 				_damage_traffic(tc, 2, "BOOST KO")
-			elif service == "ambulance" or (bool(tc["fsd"]) and not hard_whip):
+			elif GameData.spared(tc) or (bool(tc["fsd"]) and not hard_whip):
 				player_vx = -push_dir * 260.0
 				tc["vx"] = push_dir * 85.0
 				tc["shunted_timer"] = 0.25
@@ -1899,6 +1977,11 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 					speed = maxf(95.0, speed - 22.0)
 					shake = maxf(shake, 3.5)
 					sfx.play_oil_slip()
+			elif kind == "fire":
+				hazards.remove_at(i)
+				_emit_sparks(player_x, player_y - 20.0, 8, Color("#ff8a3d"))
+				_take_damage(0.35)
+				continue
 			elif kind == "debris":
 				hazards.remove_at(i)
 				speed = maxf(92.0, speed - 12.0)
@@ -2090,7 +2173,7 @@ func _knock_into_things(tc: Dictionary) -> void:
 	var at := Vector2(float(tc["x"]), float(tc["y"]))
 	for i in range(hazards.size() - 1, -1, -1):
 		var hz: Dictionary = hazards[i]
-		if str(hz.get("kind", "oil")) == "oil" or absf(float(hz["x"]) - at.x) > float(tc["w"]) * 0.5 + 8.0 or absf(float(hz["y"]) - at.y) > float(tc["h"]) * 0.5 + 6.0:
+		if str(hz.get("kind", "oil")) in ["oil", "fire"] or absf(float(hz["x"]) - at.x) > float(tc["w"]) * 0.5 + 8.0 or absf(float(hz["y"]) - at.y) > float(tc["h"]) * 0.5 + 6.0:
 			continue
 		var hole := str(hz["kind"]) == "pothole"
 		hazards.remove_at(i)
@@ -2297,7 +2380,7 @@ func _pass_by(tc: Dictionary, delta: float) -> void:
 	tc["x"] = lerpf(float(tc["x"]), float(tc["target_x"]), minf(1.0, 5.0 * delta))
 
 func _damage_traffic(tc: Dictionary, dmg: int, reason: String) -> void:
-	if bool(tc["wrecked"]) or str(tc.get("service", "")) == "ambulance": # nobody wrecks an ambulance
+	if bool(tc["wrecked"]) or GameData.spared(tc):
 		return
 	duel.claim(tc)
 	tc["hp"] = int(tc["hp"]) - dmg
@@ -2487,6 +2570,7 @@ func _draw() -> void:
 		_draw_nitro()
 		if state == State.PLAYING:
 			robots.draw_button()
+	_draw_story()
 	_draw_takedown_banner()
 	_draw_first_race_hint()
 
@@ -2812,6 +2896,9 @@ func _draw_hazards() -> void:
 			draw_circle(Vector2(x, y), r * 0.78, Color("#111827"))
 			draw_circle(Vector2(x - 4.0, y - 3.0), r * 0.35, Color(0.38, 0.28, 0.62, 0.55))
 			draw_circle(Vector2(x + 4.0, y + 2.0), r * 0.22, Color(0.16, 0.65, 0.72, 0.45))
+		elif kind == "fire":
+			draw_circle(Vector2(x, y + 4.0), r, Color(0.05, 0.05, 0.07, 0.5))
+			_draw_flames(Vector2(x, y + 9.0), r, float(hz.get("seed", 0.0)))
 		elif kind == "debris": # a bumper, a wheel, a door and a bent panel
 			var s := float(hz.get("seed", 0.0))
 			_draw_part(Vector2(x, y + 10.0), s * 0.12 - 0.3, 2, Color("#b9c2d0"))
@@ -3028,6 +3115,17 @@ func _draw_service_marks(tc: Dictionary) -> void:
 		draw_rect(Rect2(w * 0.5 - 5.0, -8.0, 4.0, 40.0), CORAL)
 		draw_rect(Rect2(-3.5, 5.0, 7.0, 21.0), Color("#dc2626"))
 		draw_rect(Rect2(-10.5, 12.0, 21.0, 7.0), Color("#dc2626"))
+	elif str(tc["service"]) == "fire":
+		draw_rect(Rect2(-w * 0.5 + 1.0, -14.0, w - 2.0, 3.0), CREAM)
+		for side: float in [-6.5, 4.0]: # the ladder
+			draw_rect(Rect2(side, -1.0, 2.5, 44.0), Color("#d7dde6"))
+		for k in 6:
+			draw_rect(Rect2(-6.0, 2.0 + 7.0 * float(k), 12.0, 2.0), Color("#d7dde6"))
+		if float(tc.get("spray", 0.0)) > 0.0:
+			var to: Vector2 = tc.get("spray_at", Vector2.ZERO)
+			for k in 9:
+				var p := fmod(float(k) / 9.0 + wave_time * 2.4, 1.0)
+				draw_circle(to * p, 2.0 + 4.0 * p, Color(0.62, 0.88, 1.0, 0.75 - 0.4 * p))
 	else:
 		draw_rect(Rect2(-w * 0.5 + 1.0, -6.0, w - 2.0, 16.0), Color("#f8fafc"))
 		draw_rect(Rect2(-w * 0.5 + 6.0, -4.0, w - 12.0, 12.0), Color("#1f2f5c"))
@@ -3049,7 +3147,15 @@ func _draw_boss() -> void:
 	var bh := float(boss["h"])
 	var b_ev := bool(boss["is_ev"])
 
-	if _is_dark():
+	var who := str(boss.get("who", "car"))
+	if who == "ufo" and int(boss.get("fly", 0)) >= 2:
+		var half := BEAM_HALF if int(boss["fly"]) == 3 else 3.0
+		var down := _world_bounds().end.y - by
+		var glow := Color(0.45, 1.0, 0.75, 0.5) if int(boss["fly"]) == 3 else Color(1.0, 0.4, 0.35, 0.45 + 0.35 * sin(wave_time * 30.0))
+		draw_rect(Rect2(bx - half, by, half * 2.0, down), glow)
+		if half > 5.0:
+			draw_rect(Rect2(bx - half * 0.5, by, half, down), Color(0.85, 1.0, 0.92, 0.55))
+	if _is_dark() and who != "ufo":
 		_draw_night_headlamp_beams(bx, by, bw, bh, float(boss["spin"]), b_ev, true)
 	if float(boss["telegraph"]) > 0.0 or float(boss["lunge_timer"]) > 0.0:
 		var dir := float(boss["lunge_dir"])
@@ -3057,7 +3163,7 @@ func _draw_boss() -> void:
 
 	var body := Color("#111827")
 	var acc := Color("#22d3ee") if b_ev else Color("#f59e0b")
-	_draw_car_shape(bx, by, bw, bh, body, acc, float(boss["spin"]), true, b_ev, "cyber" if b_ev else "muscle", false, true, float(boss["stun_timer"]) > 0.0, true)
+	_draw_car_shape(bx, by, bw, bh, body, acc, float(boss["spin"]), true, b_ev, _boss_shape(b_ev), false, true, float(boss["stun_timer"]) > 0.0, true)
 
 	for i in int(boss.get("wheels_gone", 0)): # an empty arch
 		var arch := _boss_wheel(i)
@@ -3135,8 +3241,18 @@ func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, ac
 		_set_world_transform(Vector2(cx, cy), rot)
 	var hw := cw * 0.5
 	var hh := ch * 0.5
-	if shape == "moto":
-		_draw_moto(hw, hh, body, accent, lights_on, brake_on)
+	if shape in ["moto", "blaze", "ufo"]:
+		if shape == "ufo":
+			_draw_ufo(hw, lights_on)
+		else:
+			_draw_moto(hw, hh, body, accent, lights_on, brake_on)
+			if shape == "blaze" and lights_on:
+				_draw_flames(Vector2(0.0, -hh + 13.0), 8.0, 0.0)
+				_draw_flames(Vector2(0.0, hh + 4.0), 11.0, 2.0)
+				draw_circle(Vector2(0.0, -5.0), 5.5, CREAM) # a bare skull in the fire
+				draw_rect(Rect2(-3.5, -8.0, 2.5, 3.0), INK)
+				draw_rect(Rect2(1.0, -8.0, 2.5, 3.0), INK)
+				_draw_flames(Vector2(0.0, 7.0), 8.0, 4.0)
 		if in_screen_space:
 			_set_ui_transform()
 		else:
@@ -3242,6 +3358,27 @@ func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, ac
 		_set_world_transform()
 
 # A delivery scooter with a box on the back.
+# Three tongues of fire that lean and flicker, the foot at the given spot.
+func _draw_flames(foot: Vector2, wide: float, salt: float) -> void:
+	for i in 3:
+		var off := (float(i) - 1.0) * wide * 0.6
+		var high := wide * (1.5 if i == 1 else 1.0) * (0.85 + 0.25 * sin(wave_time * 13.0 + salt + float(i) * 2.1))
+		var tip := Vector2(off + sin(wave_time * 8.0 + salt + float(i)) * wide * 0.2, -high)
+		draw_colored_polygon(PackedVector2Array([foot + Vector2(off - wide * 0.5, 0.0), foot + tip, foot + Vector2(off + wide * 0.5, 0.0)]), Color("#ff6b35"))
+		draw_colored_polygon(PackedVector2Array([foot + Vector2(off - wide * 0.25, 0.0), foot + tip * Vector2(1.0, 0.55), foot + Vector2(off + wide * 0.25, 0.0)]), SUN)
+
+func _draw_ufo(r: float, alive: bool) -> void:
+	draw_circle(Vector2(12.0, 22.0) if alive else Vector2(3.0, 4.0), r * 0.92, Color(0, 0, 0, 0.26))
+	draw_circle(Vector2.ZERO, r, INK)
+	draw_circle(Vector2.ZERO, r - 2.5, Color("#8b96a8") if alive else Color("#475569"))
+	draw_circle(Vector2.ZERO, r * 0.68, Color("#c3ccd9") if alive else Color("#64748b"))
+	for i in 8:
+		var on := alive and (int(wave_time * 9.0) + i) % 4 == 0
+		draw_circle(Vector2.from_angle(TAU * float(i) / 8.0) * r * 0.82, 3.2, SUN if on else Color("#3b4760"))
+	draw_circle(Vector2.ZERO, r * 0.42, INK)
+	draw_circle(Vector2.ZERO, r * 0.42 - 2.0, Color("#38c6d9") if alive else Color("#1f3a4a"))
+	draw_circle(Vector2(-r * 0.12, -r * 0.14), r * 0.12, Color(1.0, 1.0, 1.0, 0.7 if alive else 0.15))
+
 func _draw_moto(hw: float, hh: float, body: Color, accent: Color, lit: bool, braking: bool) -> void:
 	draw_rect(Rect2(-6.0 + 4.0, -hh + 6.0, 12.0, hh * 2.0), Color(0, 0, 0, 0.28))
 	draw_rect(Rect2(-3.0, -hh, 6.0, 13.0), INK)
@@ -3400,9 +3537,15 @@ func _draw_boss_intro_modal() -> void:
 	var pulse := 0.72 + 0.28 * absf(sin(wave_time * 12.0))
 	_pixel_box(card, INK, CORAL.lerp(SUN, pulse))
 	var boss_is_ev := not _is_ev()
-	_draw_car_shape(130.0, cy + 2.0, 50.0, 92.0, Color("#111827"), Color("#22d3ee") if boss_is_ev else Color("#f59e0b"), -0.14, true, boss_is_ev, "cyber" if boss_is_ev else "muscle", true, true, false, true)
+	var who := _boss_who()
+	var size := Vector2(float(GameData.BOSSES[who]["w"]), float(GameData.BOSSES[who]["h"])) * (1.0 if who == "blaze" else 1.25)
+	var normal := car_scale
+	car_scale *= 1.7 if who == "blaze" else 1.0
+	_draw_car_shape(130.0, cy + 2.0, size.x, size.y, Color("#111827"), Color("#22d3ee") if boss_is_ev else Color("#f59e0b"), -0.14, true, boss_is_ev, who if who != "car" else ("cyber" if boss_is_ev else "muscle"), true, true, false, true)
+	car_scale = normal
+	var called := str(GameData.BOSSES[who]["name"])
 	_say(Vector2(198.0, cy - 40.0), "WARNING", HORIZONTAL_ALIGNMENT_CENTER, 286.0, 22, Color(SUN, pulse))
-	_say(Vector2(198.0, cy + 26.0), "BOSS", HORIZONTAL_ALIGNMENT_CENTER, 286.0, 64, CREAM)
+	_say(Vector2(198.0, cy + 26.0), called, HORIZONTAL_ALIGNMENT_CENTER, 286.0, 64 if called.length() < 5 else 50, CREAM)
 	# How hard this boss is: a word and five rising bars
 	var hard := GameData.boss_grade(float(level_rules.get("boss", 5.0)))
 	var heat_col := SUN.lerp(CORAL, float(hard - 1) / 4.0)
@@ -3410,6 +3553,20 @@ func _draw_boss_intro_modal() -> void:
 	for i in 5:
 		var tall := 10.0 + float(i) * 4.0
 		draw_rect(Rect2(287.0 + float(i) * 22.0, cy + 96.0 - tall, 18.0, tall), heat_col if i < hard else INK_SOFT)
+
+# One thought at the start of every third road, typed out letter by letter. It never stops the race.
+func _draw_story() -> void:
+	if endless or duel.versus or run_time > STORY_TIME or takedown_banner_timer > 0.0:
+		return
+	var lines: Array = level_rules.get("story", [])
+	var typed := int((run_time - 0.5) * 24.0)
+	var a := clampf((STORY_TIME - run_time) / 0.5, 0.0, 1.0)
+	for i in lines.size():
+		var line := str(lines[i])
+		if typed > 0:
+			var full := _hud_h() + 60.0 + 30.0 * float(i)
+			_say(Vector2(30.0, full), line.left(typed), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(CREAM if i == 0 else SUN, a), true)
+		typed -= line.length() + 6
 
 func _draw_takedown_banner() -> void:
 	if takedown_banner_timer <= 0.0:

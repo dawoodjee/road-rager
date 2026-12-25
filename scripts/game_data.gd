@@ -134,6 +134,18 @@ const TAKEDOWN_GAS_ROASTS := [
 const SERVICE := {
 	"police": {"shape": "sedan", "color": Color("#1f2f5c"), "roof": Color("#f8fafc"), "w": 34.0, "h": 64.0, "hp": 3},
 	"ambulance": {"shape": "van", "color": Color("#f8fafc"), "roof": Color("#e2e8f0"), "w": 40.0, "h": 78.0, "hp": 9},
+	"fire": {"shape": "van", "color": Color("#c8322b"), "roof": Color("#a82620"), "w": 42.0, "h": 96.0, "hp": 9},
+}
+
+# Ambulances and fire trucks: nobody wrecks them, and hitting one costs points.
+static func spared(car: Dictionary) -> bool:
+	return str(car.get("service", "")) in ["ambulance", "fire"]
+
+# Who waits at the end of a road. A level names one with "who", the rest get the car.
+const BOSSES := {
+	"car": {"name": "BOSS", "w": 40.0, "h": 74.0},
+	"blaze": {"name": "BLAZE", "w": 26.0, "h": 64.0}, # a burning biker, leaves flames on the road
+	"ufo": {"name": "UFO", "w": 60.0, "h": 60.0}, # flies ahead, fires a beam, then comes down beside you
 }
 const HOTHEAD_SIZE := Vector2(35.0, 63.0) # the same body as CrimsonGT, so the same size
 
@@ -593,17 +605,17 @@ const LEG := 3000.0 # metres to the next road in endless mode
 # "bends" is the shape of the road: how far it swings to the side and how long that takes, twice, in pixels.
 # Optional: cars (extra cars at once), oil (share of hazards that are oil), heavy and hot (how common trucks and hotheads are), cast (which cars drive here).
 const LEVELS := [
-	{"name": "FIRST BOOT", "place": "QUALIFIER 1", "look": "GRID", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0},
+	{"name": "FIRST BOOT", "place": "QUALIFIER 1", "look": "GRID", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0, "story": ["THE MACHINES TOOK YOUR LICENCE.", "WIN IT BACK."]},
 	{"name": "LAG SPIKE", "place": "QUALIFIER 2", "look": "GRID_SUN", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
-	{"name": "FINAL EXAM", "place": "QUALIFIER 3", "look": "GRID_LIME", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0},
-	{"name": "OLD SCHOOL", "place": "THE CLASSIC", "look": "CLASSIC", "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic"},
+	{"name": "FINAL EXAM", "place": "QUALIFIER 3", "look": "GRID_LIME", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0, "who": "ufo"},
+	{"name": "OLD SCHOOL", "place": "THE CLASSIC", "look": "CLASSIC", "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic", "story": ["YOU PASSED. OUT OF THE COMPUTER,", "ONTO A REAL ROAD."]},
 	{"name": "CLIFF HANGER", "place": "CHAPMAN'S PEAK", "at": Vector2(18.4, -33.9), "look": "PEAK", "bends": [28.0, 1700.0, 10.0, 760.0], "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0},
-	{"name": "DEEP GREEN", "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0},
-	{"name": "WET ROAD", "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92},
+	{"name": "DEEP GREEN", "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0, "who": "blaze"},
+	{"name": "WET ROAD", "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92, "story": ["THEY SAID IT IS ALL IN THE CLOUD.", "NOW IT IS RAINING."]},
 	{"name": "TRUCK DAY", "place": "TOFO BEACH", "at": Vector2(35.4, -23.9), "look": "COCO", "bends": [32.0, 4200.0, 0.0, 900.0], "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "heavy": 0.5},
 	{"name": "HOT HEADS", "place": "DIANI BEACH", "at": Vector2(39.5, -4.5), "look": "WHITE", "bends": [22.0, 3300.0, 6.0, 1200.0], "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0, "hot": 0.8},
-	{"name": "BLACK ROCK", "place": "TADJOURA", "at": Vector2(43.0, 11.7), "look": "LAVA", "bends": [26.0, 1500.0, 9.0, 830.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0},
-	{"name": "RUSH HOUR", "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1},
+	{"name": "BLACK ROCK", "place": "TADJOURA", "at": Vector2(43.0, 11.7), "look": "LAVA", "bends": [26.0, 1500.0, 9.0, 830.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0, "who": "blaze", "story": ["THE ROCK HERE WAS ON FIRE ONCE.", "SOMEONE STILL IS."]},
+	{"name": "RUSH HOUR", "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1, "who": "ufo"},
 	{"name": "LAST COAST", "place": "ALEXANDRIA", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "bends": [36.0, 5000.0, 0.0, 900.0], "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
 ]
 

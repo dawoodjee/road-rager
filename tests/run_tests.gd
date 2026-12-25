@@ -39,6 +39,7 @@ func _initialize() -> void:
 		"audience": test_audience()
 		"endless": test_endless()
 		"knockout": test_knockout()
+		"bosses": test_bosses()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -216,7 +217,7 @@ func test_rules() -> void:
 	ok(m.parts.size() <= 48, "parts never pile up")
 	done(m)
 	# Police and ambulances
-	for who: String in ["ambulance", "police"]:
+	for who: String in ["ambulance", "police", "fire"]:
 		for side: float in [120.0, 420.0]:
 			m = game(4)
 			m.traffic.clear()
@@ -244,6 +245,15 @@ func test_rules() -> void:
 	m._update_entities(DT, 0.0)
 	m._damage_traffic(m.traffic[0], 9, "X")
 	ok(m.score < 900 and m.score >= 0 and not m.traffic[0]["wrecked"] and m.takedowns == gone, "hitting an ambulance costs points and never wrecks it (%d)" % m.score)
+	# The fire truck puts out burning wrecks
+	m.traffic.clear()
+	m._spawn_service("fire")
+	var wreck := car_at(m, 200.0, float(m.traffic[0]["y"]) - 60.0, 0.0)
+	wreck.merge({"wrecked": true, "burning": true}, true)
+	m._drive_service(m.traffic[0], DT)
+	ok(not wreck["burning"] and m.traffic[0]["spray"] > 0.0, "the fire truck puts out a burning wreck")
+	m._damage_traffic(m.traffic[0], 9, "X")
+	ok(not m.traffic[0]["wrecked"], "nobody wrecks a fire truck")
 	# The beaten boss is still there
 	m.traffic.clear()
 	m.boss = {"active": true, "hp": 0.5, "max_hp": 5.0, "x": 200.0, "y": 300.0, "fsd": false, "is_ev": true}
@@ -1780,3 +1790,105 @@ func test_knockout() -> void:
 	ok(not g[0].duel.knockout and not g[0].endless and g[0].state == g[0].State.PLAYING, "solo works afterwards")
 	for m in g:
 		done(m)
+
+# The burning biker and the UFO: what hurts, what does not, and that both can be beaten.
+func test_bosses() -> void:
+	for who: String in GD.BOSSES:
+		var used := who == "car"
+		for lv in GD.LEVELS:
+			used = used or lv.get("who", "") == who
+		ok(used, "%s waits on some road" % who)
+	var lone := func(who: String) -> Node:
+		var m := game(5)
+		m.level_rules = m.level_rules.duplicate()
+		m.level_rules["who"] = who
+		m.boss_intro_done = true
+		m.traffic.clear()
+		m.hazards.clear()
+		m._spawn_stage_boss()
+		m.boss["from_behind_intro"] = false
+		return m
+	var quiet := func(m: Node) -> void:
+		m.spawn_timer = 99.0
+		m.rear_spawn_timer = 99.0
+		m.hazard_timer = 99.0
+		m.pickup_timer = 99.0
+		m.next_service_dist = INF
+		m.robots.plan.clear()
+		m.distance = 1000.0
+		m.energy = 100.0
+	# Beam: warns first, hurts who stays, misses who moves
+	for moves: bool in [false, true]:
+		var m: Node = lone.call("ufo")
+		m.hearts = 5.0
+		var warned := 0
+		var beamed := 0
+		var hurt := 0.0
+		for i in 60 * 6:
+			quiet.call(m)
+			var fly := int(m.boss.get("fly", 0))
+			if fly == 0:
+				m.boss["beam_cd"] = 0.0
+			if fly == 2:
+				warned += 1
+			if fly == 3:
+				beamed += 1
+			m.invuln_timer = 0.0 if fly == 3 else 9.0
+			if moves and fly >= 2:
+				m.player_x = clampf(m.boss["x"] + (95.0 if m.boss["x"] < 270.0 else -95.0), m.ROAD_LEFT + 24.0, m.ROAD_RIGHT - 24.0)
+			var before: float = m.hearts
+			m._process(DT)
+			hurt += before - m.hearts
+			if beamed > 0 and fly == 0:
+				break
+		ok(warned >= 30 and beamed > 10, "the beam warns first (%d frames, then %d)" % [warned, beamed])
+		ok(hurt < 0.01 if moves else (hurt > 0.5 and hurt < 1.0), "beam: %s, lost %.2f" % ["moved away" if moves else "stayed", hurt])
+		ok(m.repairs == 0, "ufo breaks nothing")
+		done(m)
+	# Flames
+	var b: Node = lone.call("blaze")
+	var most := 0
+	for i in 60 * 8:
+		quiet.call(b)
+		b.invuln_timer = 9.0
+		b._process(DT)
+		var count := 0
+		for hz in b.hazards:
+			count += 1 if hz["kind"] == "fire" else 0
+		most = maxi(most, count)
+	ok(most >= 1 and most <= 6, "the biker leaves flames, never more than six (%d)" % most)
+	b.hazards.clear()
+	b.boss = {"active": false}
+	b.invuln_timer = 0.0
+	b.hearts = 5.0
+	b.hazards.append({"kind": "fire", "x": b.player_x, "y": b.player_y, "r": 14.0, "seed": 0.0})
+	b._process(DT)
+	ok(b.hearts < 5.0 and b.hearts > 4.0 and b.hazards.is_empty(), "a flame burns once (%.2f)" % b.hearts)
+	done(b)
+	# Everyone can be beaten, and stays as a wreck
+	for who: String in GD.BOSSES:
+		var m: Node = lone.call(who)
+		var t := 0.0
+		while m.boss.get("active", false) and t < 60.0:
+			quiet.call(m)
+			m.hearts = 5.0
+			m.boost = 100.0
+			drive(m)
+			m.player_vx = clampf((m.boss["x"] - m.player_x) * 7.0, -330.0, 330.0)
+			m._process(DT)
+			t += DT
+		print("BOT boss %s: beaten in %.0f s by someone who chases it" % [who, t])
+		ok(m.boss_defeated and t < 30.0 and m.repairs == 0, "%s can be beaten, in %.0f s" % [who, t])
+		var left := false
+		for tc in m.traffic:
+			left = left or tc["wrecked"]
+		ok(left, "%s stays as a wreck" % who)
+		m.queue_redraw()
+		steps(m, 2.0)
+		done(m)
+	# Stories: every third road, short enough for the screen
+	for i in GD.LEVELS.size():
+		var story: Array = GD.LEVELS[i].get("story", [])
+		ok((story.size() == 2) == (i % 3 == 0), "road %d %s a story" % [i + 1, "has" if i % 3 == 0 else "has no"])
+		for line: String in story:
+			ok(line.length() <= 34, "story fits: " + line)

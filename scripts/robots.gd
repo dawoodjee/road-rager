@@ -259,7 +259,7 @@ func _target(x: float, y: float, far: float) -> Dictionary:
 	for group: Array in [robots, m.traffic]:
 		for one: Dictionary in group:
 			var ahead := y - float(one["y"])
-			if ahead < 0.0 or ahead > far or bool(one.get("wrecked", false)) or bool(one.get("gone", false)) or str(one.get("service", "")) == "ambulance" or str(one.get("kind", "")) == "cleaner":
+			if ahead < 0.0 or ahead > far or bool(one.get("wrecked", false)) or bool(one.get("gone", false)) or m.GameData.spared(one) or str(one.get("kind", "")) == "cleaner":
 				continue
 			var cost := ahead + absf(float(one["x"]) - x) * 1.6 - (400.0 if one.has("aim") else 0.0)
 			if cost < best_cost:
@@ -316,7 +316,7 @@ func _spring(trap: Dictionary) -> bool:
 		m._damage_boss(1.0)
 		return true
 	for tc: Dictionary in m.traffic:
-		if bool(tc["wrecked"]) or str(tc.get("service", "")) == "ambulance" or absf(float(tc["x"]) - at.x) > 34.0 or absf(float(tc["y"]) - at.y) > 40.0:
+		if bool(tc["wrecked"]) or m.GameData.spared(tc) or absf(float(tc["x"]) - at.x) > 34.0 or absf(float(tc["y"]) - at.y) > 40.0:
 			continue
 		var side := 1.0 if float(tc["x"]) > m.W * 0.5 else -1.0
 		tc["fsd"] = false
