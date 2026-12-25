@@ -14,6 +14,7 @@ const Guard := preload("res://scripts/guard.gd")
 const PixelFont := preload("res://scripts/pixel_font.gd")
 const Duel := preload("res://scripts/duel.gd")
 const Audience := preload("res://scripts/audience.gd")
+const Updates := preload("res://scripts/updates.gd")
 
 const W := 540.0
 const H := 960.0
@@ -128,6 +129,10 @@ var takedown_banner_timer := 0.0
 
 # Final 20% Center-Screen Boss Pause Intro & Boss state
 var boss_intro_done := false
+var sound_panel := false
+var slider_held := "" # the volume being dragged
+var slider_finger := -1
+var updates: Node # only in a released game
 var mph := false # the speedometer follows the country
 var boss_intro_timer := 0.0
 var boss_spawned := false
@@ -184,12 +189,16 @@ func _ready() -> void:
 	# Two crashes in a row: start quietly, in case sound is the cause on this device.
 	sfx.enabled = bool(save.data.get("sound_enabled", true)) and guard.bad_exits < 2
 	add_child(sfx)
+	_use_volumes()
 	duel = Duel.new(self)
 	if soaking:
 		add_child(Soak.new(self))
 	elif Audience.wanted():
 		audience = Audience.new(self)
 		add_child(audience)
+	if not soaking and Updates.wanted():
+		updates = Updates.new()
+		add_child(updates)
 
 	_read_safe_area()
 	_update_layout_metrics()
@@ -346,6 +355,7 @@ func _pick_level(i: int) -> void:
 
 # `classic` is the plain 7.5 km road that two players race on.
 func _start_run(run_seed := -1, classic := false) -> void:
+	_close_sound()
 	if audience != null:
 		audience.race_ended("quit") # started over from the pause menu
 	var lv: Dictionary = GameData.LEVELS[level]
@@ -542,6 +552,7 @@ func _pause() -> void:
 	queue_redraw()
 
 func _resume() -> void:
+	_close_sound()
 	if state == State.PAUSED:
 		state = State.COUNTDOWN
 		countdown_timer = COUNTDOWN_DURATION
@@ -560,7 +571,10 @@ func _go_home() -> void:
 	if audience != null:
 		audience.race_ended("quit")
 	duel.leave()
+	_close_sound()
 	state = State.TITLE
+	if updates != null:
+		updates.look()
 	world_zoom = 1.0
 	long_view_timer = 0.0
 	_release_pointer()
@@ -574,9 +588,12 @@ func _notification(what: int) -> void:
 				guard.mark(false)
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 			if sfx != null:
+				_close_sound()
 				_pause()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			if _accepts_thumb():
+			if sound_panel:
+				_close_sound()
+			elif _accepts_thumb():
 				_pause()
 			elif state == State.TITLE:
 				get_tree().quit()
@@ -588,6 +605,9 @@ func _notification(what: int) -> void:
 func _input(event: InputEvent) -> void:
 	if intro > 0.0 and event is InputEventScreenTouch and event.pressed:
 		intro = minf(intro, INTRO_LIFT) # tap to skip
+		return
+	if sound_panel:
+		_sound_input(event)
 		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
@@ -678,8 +698,14 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 					duel.open_lobby()
 				"menu":
 					_go_home()
+				"sound_open":
+					_open_sound()
+				"sound_done":
+					_close_sound()
 				"sound_toggle":
 					_toggle_sound()
+				"update":
+					updates.fetch()
 				"leave": # up to the page about the game
 					JavaScriptBridge.eval("window.location.assign(new URL('..', document.baseURI).href)")
 				_:
@@ -824,7 +850,7 @@ func _step(delta: float) -> void:
 	if state == State.TITLE or state == State.LOBBY or state == State.MAP:
 		world_zoom = lerpf(world_zoom, 1.0, minf(1.0, 4.0 * delta))
 		sfx.set_engine(false, 0.0, _is_ev(), false, false)
-		sfx.set_music(SoundFX.MusicMode.NONE)
+		sfx.set_music(SoundFX.MusicMode.SCENIC if sound_panel else SoundFX.MusicMode.NONE)
 		scroll_offset = fmod(scroll_offset + 135.0 * delta, 96.0)
 		coast_phase += 135.0 * delta
 		_scroll_roadside(135.0 * delta)
@@ -2089,6 +2115,8 @@ func _draw() -> void:
 		_draw_countdown()
 	elif (state == State.WIN and finish_roll <= 0.0) or state == State.EMPTY:
 		_draw_result_overlay()
+	if sound_panel:
+		_draw_sound_panel()
 
 func _draw_environment(pal: Dictionary) -> void:
 	var wb := _world_bounds()
@@ -3117,7 +3145,7 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 	tap_buttons["map"] = strip
 	_pixel_box(Rect2(strip.position + Vector2(0.0, 5.0), strip.size), INK.darkened(0.4), INK)
 	_pixel_box(strip, INK, CREAM)
-	_say(Vector2(strip.position.x, strip.position.y + 32.0), "LEVEL %d" % (level + 1), HORIZONTAL_ALIGNMENT_CENTER, strip.size.x, 15, SUN)
+	_say(Vector2(strip.position.x, strip.position.y + 32.0), "%d %s" % [level + 1, lv["place"]], HORIZONTAL_ALIGNMENT_CENTER, strip.size.x, 15, SUN)
 	_say(Vector2(strip.position.x + 14.0, strip.position.y + 58.0), str(lv["name"]), HORIZONTAL_ALIGNMENT_CENTER, strip.size.x - 28.0, 25, CREAM)
 	_draw_level_stars(W * 0.5, strip.position.y + 80.0, save.level_stars(level), 10.0)
 	for go in 2:
@@ -3137,9 +3165,14 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 	_draw_sound_button(Rect2(56.0, cy + 274.0, 68.0, 60.0))
 	_say(Vector2(140.0, cy + 312.0), "BEST %06d" % int(save.data["best_score"]), HORIZONTAL_ALIGNMENT_CENTER, 344.0, 22, CREAM, true)
 	_draw_version()
+	if updates != null and updates.newest != "": # one quiet line, no pop-up
+		var note := Rect2(130.0, cy + 350.0, 280.0, 48.0)
+		tap_buttons["update"] = note
+		_pixel_box(note.grow_individual(0.0, -5.0, 0.0, -5.0), INK, SUN, 3.0)
+		_say(Vector2(note.position.x + 14.0, note.get_center().y + 6.0), "UPDATE TO " + updates.newest, HORIZONTAL_ALIGNMENT_CENTER, 252.0, 15, SUN)
 
 func _draw_sound_button(box: Rect2) -> void:
-	_draw_button("sound_toggle", box, "", INK_SOFT)
+	_draw_button("sound_open", box, "", INK_SOFT)
 	var c := box.get_center()
 	var col := CREAM if sfx.enabled else MIST
 	draw_rect(Rect2(c.x - 17.0, c.y - 6.0, 8.0, 12.0), col)
@@ -3151,51 +3184,154 @@ func _draw_sound_button(box: Rect2) -> void:
 		draw_line(c + Vector2(6, -8), c + Vector2(18, 8), CORAL, 4.0)
 		draw_line(c + Vector2(18, -8), c + Vector2(6, 8), CORAL, 4.0)
 
-# The coast road from level 1 at the bottom to level 12 at the top.
-func _map_spot(i: int) -> Vector2:
-	var row := floori(i / 3.0)
-	var col := i % 3 if row % 2 == 0 else 2 - i % 3
-	return Vector2(118.0 + float(col) * 152.0, _vp().y * 0.5 + 226.0 - float(row) * 150.0)
+# Where a place on the map of Africa lands on the screen.
+func _map_spot(at: Vector2) -> Vector2:
+	return Vector2(142.0 + at.x * 7.2, _vp().y * 0.5 + 6.0 - at.y * 7.2)
+
+func _map_shape(points: Array[Vector2]) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in points.size(): # corners cut once, so that the coast looks drawn by hand
+		out.append(_map_spot(points[i].lerp(points[i - 1], 0.22)))
+		out.append(_map_spot(points[i].lerp(points[(i + 1) % points.size()], 0.22)))
+	return out
 
 func _draw_map() -> void:
 	var cy := _vp().y * 0.5
-	draw_rect(_full_rect(), Color(INK, 0.72))
+	var sea := Color("#1d6f8c")
+	draw_rect(_full_rect(), sea)
+	for k in 26: # a few small waves
+		var at := Vector2(fposmod(float(k) * 211.0, W + 2.0 * _ox()) - _ox(), fposmod(float(k) * 137.0, _vp().y))
+		draw_rect(Rect2(snappedf(at.x + sin(wave_time * 0.8 + float(k)) * 4.0, 1.0), at.y, 14.0, 2.0), sea.lightened(0.16))
+	for shape: Array[Vector2] in [GameData.AFRICA, GameData.MADAGASCAR]:
+		var land := _map_shape(shape)
+		var shore := land.duplicate()
+		shore.append(land[0])
+		draw_polyline(shore, Color("#3fa3ad"), 15.0)
+		draw_polyline(shore, CREAM, 6.0)
+		draw_colored_polygon(land, Color("#e3bf7f"))
+	draw_colored_polygon(_map_shape(GameData.RAINFOREST), Color("#c3b56e"))
+	draw_polyline(_map_shape(GameData.NILE).slice(1, -1), Color("#3fa3ad"), 3.0)
+	draw_colored_polygon(_map_shape(GameData.LAKE), Color("#3fa3ad"))
+
 	var total := 0
 	for i in GameData.LEVELS.size():
 		total += save.level_stars(i)
-	_say(Vector2(0.0, cy - 350.0), "THE COAST", HORIZONTAL_ALIGNMENT_CENTER, W, 38, SUN, true)
-	_draw_star(W * 0.5 - 60.0, cy - 318.0, 11.0, true)
-	_say(Vector2(W * 0.5 - 40.0, cy - 311.0), "%d/%d" % [total, GameData.LEVELS.size() * 3], HORIZONTAL_ALIGNMENT_LEFT, 160.0, 20, CREAM)
+	_say(Vector2(0.0, cy - 332.0), str(GameData.SEASON["name"]), HORIZONTAL_ALIGNMENT_CENTER, W, 42, SUN, true)
+	_say(Vector2(0.0, cy - 302.0), "SEASON %d" % int(GameData.SEASON["number"]), HORIZONTAL_ALIGNMENT_CENTER, W, 16, CREAM, true)
 
-	var road := PackedVector2Array()
-	for i in GameData.LEVELS.size():
-		var p := _map_spot(i)
-		if i > 0 and i % 3 == 0: # the bend between two rows
-			var from := _map_spot(i - 1)
-			var out := 1.0 if from.x > W * 0.5 else -1.0
-			for k in 9:
-				var a := PI * 0.5 - PI * float(k + 1) / 10.0
-				road.append(Vector2(from.x + out * cos(a) * 66.0, (from.y + p.y) * 0.5 + sin(a) * 75.0))
-		road.append(p)
-	draw_polyline(road, CREAM, 34.0)
-	draw_polyline(road, Color("#4a5163"), 26.0)
-	for i in range(1, road.size()):
-		draw_dashed_line(road[i - 1], road[i], Color(CREAM, 0.7), 2.5, 9.0)
+	# The road: asphalt as far as you have come, dots where it goes next
+	for i in GameData.LEVELS.size() - 1:
+		var way := PackedVector2Array([_map_spot(GameData.LEVELS[i]["at"])])
+		for bend: Vector2 in GameData.BENDS.get(i, []):
+			way.append(_map_spot(bend))
+		way.append(_map_spot(GameData.LEVELS[i + 1]["at"]))
+		if save.level_open(i + 1):
+			draw_polyline(way, CREAM, 11.0)
+			draw_polyline(way, Color("#4a5163"), 7.0)
+		else:
+			for k in range(1, way.size()):
+				draw_dashed_line(way[k - 1], way[k], Color(INK, 0.55), 4.0, 6.0)
 
 	for i in GameData.LEVELS.size():
-		var p := _map_spot(i)
-		var box := Rect2(p - Vector2(42.0, 38.0), Vector2(84.0, 76.0))
-		var won: int = save.level_stars(i)
+		var p := _map_spot(GameData.LEVELS[i]["at"])
 		if not save.level_open(i):
-			_pixel_box(box.grow(-8.0), INK_SOFT, INK)
-			draw_arc(p + Vector2(0, -6), 8.0, PI, TAU, 10, MIST, 4.0)
-			draw_rect(Rect2(p.x - 12.0, p.y - 6.0, 24.0, 18.0), MIST)
+			_pixel_box(Rect2(p - Vector2(13.0, 13.0), Vector2(26.0, 26.0)), INK_SOFT, INK, 3.0)
+			draw_arc(p + Vector2(0.0, -2.0), 4.0, PI, TAU, 8, MIST, 2.5)
+			draw_rect(Rect2(p.x - 6.0, p.y - 2.0, 12.0, 8.0), MIST)
 			continue
-		var pal: Dictionary = GameData.STYLES[GameData.LEVELS[i]["look"]]
-		_draw_button("lvl_%d" % i, box, "", CORAL if won == 0 else (pal["ocean_azure"] as Color))
-		_say(Vector2(box.position.x, p.y + 3.0), str(i + 1), HORIZONTAL_ALIGNMENT_CENTER, 84.0, 30, CREAM)
-		_draw_level_stars(p.x, p.y + 20.0, won, 8.5)
+		var won: int = save.level_stars(i)
+		var box := Rect2(p - Vector2(22.0, 22.0), Vector2(44.0, 44.0))
+		tap_buttons["lvl_%d" % i] = box
+		if i == level:
+			_pixel_box(box.grow(1.0), CREAM, CREAM)
+		_pixel_box(box.grow(-2.0), CORAL if won == 0 else TEAL, INK, 3.0)
+		_say(Vector2(box.position.x, p.y + 3.0), str(i + 1), HORIZONTAL_ALIGNMENT_CENTER, 46.0, 18, CREAM)
+		_draw_level_stars(p.x, p.y + 11.0, won, 4.5)
+
+	# The stop you are at, in the open Atlantic
+	var lv: Dictionary = GameData.LEVELS[level]
+	_say(Vector2(16.0, cy + 86.0), "STOP %d" % (level + 1), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, SUN, true)
+	_say(Vector2(16.0, cy + 112.0), str(lv["place"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 22, CREAM, true)
+	_say(Vector2(16.0, cy + 134.0), str(lv["name"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, CREAM, true)
+	_draw_star(26.0, cy + 160.0, 10.0, true)
+	_say(Vector2(44.0, cy + 167.0), "%d/%d" % [total, GameData.LEVELS.size() * 3], HORIZONTAL_ALIGNMENT_LEFT, 150.0, 18, CREAM, true)
 	_draw_button("title", Rect2(170.0, cy + 318.0, 200.0, 62.0), "BACK", INK_SOFT, CREAM, INK, 22)
+
+# ─── SOUND PANEL ──────────────────────────────────────────────────────────────
+
+func _open_sound() -> void:
+	sound_panel = true
+	sfx.set_suspended(false) # so that you hear what you change
+	sfx.set_engine(false, 0.0, true, false)
+	if state == State.TITLE:
+		sfx.set_music(SoundFX.MusicMode.SCENIC)
+
+func _close_sound() -> void:
+	if not sound_panel:
+		return
+	sound_panel = false
+	slider_held = ""
+	slider_finger = -1
+	save.save_data()
+	if state == State.TITLE:
+		sfx.set_music(SoundFX.MusicMode.NONE)
+	elif state == State.PAUSED:
+		sfx.set_suspended(true)
+
+func _use_volumes() -> void:
+	sfx.music_volume = clampf(float(save.data["music_volume"]) / 10.0, 0.0, 1.0)
+	sfx.effects_volume = clampf(float(save.data["effects_volume"]) / 10.0, 0.0, 1.0)
+
+func _slider_rect(id: String) -> Rect2:
+	return Rect2(96.0, _vp().y * 0.5 + (-76.0 if id == "music_volume" else 24.0), 348.0, 60.0)
+
+# Ten blocks. The left edge of the track means silent.
+func _slide(id: String, x: float) -> void:
+	var to := clampi(ceili((x - 116.0) / 30.8), 0, 10)
+	if to == int(save.data[id]) and sfx.enabled:
+		return
+	save.data[id] = to
+	if not sfx.enabled:
+		_toggle_sound()
+	_use_volumes()
+	if id == "effects_volume":
+		sfx.play_star()
+
+func _sound_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var pos: Vector2 = event.position - Vector2(_ox(), 0.0)
+		if not event.pressed:
+			if event.index == slider_finger:
+				slider_finger = -1
+				slider_held = ""
+				save.save_data()
+			return
+		for id: String in ["music_volume", "effects_volume"]:
+			if slider_finger == -1 and _slider_rect(id).has_point(pos):
+				slider_finger = event.index
+				slider_held = id
+				_slide(id, pos.x)
+				return
+		_handle_ui_tap(event.position)
+	elif event is InputEventScreenDrag and event.index == slider_finger:
+		_slide(slider_held, event.position.x - _ox())
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_ENTER, KEY_SPACE, KEY_P]:
+		_close_sound()
+
+func _draw_sound_panel() -> void:
+	tap_buttons.clear() # nothing behind the panel can be pressed
+	var cy := _vp().y * 0.5
+	draw_rect(_full_rect(), Color(INK, 0.6))
+	_pixel_box(Rect2(70.0, cy - 178.0, 400.0, 370.0), INK, CREAM)
+	_say(Vector2(70.0, cy - 118.0), "SOUND", HORIZONTAL_ALIGNMENT_CENTER, 400.0, 34, SUN)
+	for id: String in ["music_volume", "effects_volume"]:
+		var r := _slider_rect(id)
+		var on := int(save.data[id]) if sfx.enabled else 0
+		_say(Vector2(116.0, r.position.y + 14.0), "MUSIC" if id == "music_volume" else "EFFECTS", HORIZONTAL_ALIGNMENT_LEFT, 200.0, 16, CREAM)
+		for i in 10:
+			draw_rect(Rect2(116.0 + float(i) * 30.8, r.position.y + 24.0, 26.0, 26.0), (TEAL if id == "music_volume" else CORAL) if i < on else INK_SOFT)
+	_draw_button("sound_toggle", Rect2(96.0, cy + 106.0, 164.0, 62.0), "QUIET", INK_SOFT if sfx.enabled else CORAL, CREAM, INK, 22)
+	_draw_button("sound_done", Rect2(280.0, cy + 106.0, 164.0, 62.0), "OK", CORAL if sfx.enabled else INK_SOFT, CREAM, INK, 22)
 
 func _draw_pause_overlay(_pal: Dictionary) -> void:
 	var cy := _vp().y * 0.5

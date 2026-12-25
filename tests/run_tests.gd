@@ -4,6 +4,7 @@ extends SceneTree
 
 const Audience := preload("res://scripts/audience.gd")
 const GD := preload("res://scripts/game_data.gd")
+const Updates := preload("res://scripts/updates.gd")
 const Main := preload("res://scenes/Main.tscn")
 const SaveManager := preload("res://scripts/save_manager.gd")
 const FakeLink := preload("res://tests/fake_link.gd")
@@ -192,6 +193,59 @@ func test_rules() -> void:
 	ok(m.state == m.State.WIN and m.finish_roll <= 0.0 and m.result_time > 0.3, "the result card follows by itself")
 	ok(m.distance == kept and m.save.data["runs"] == saved, "the roll changes no result")
 	done(m)
+	# Update notice: only a real, newer version from our own releases is believed
+	ok(Updates.newer("0.2.10.0", "0.2.9.9") and Updates.newer("1.0.0.0", "0.9.9.9"), "a newer version is newer")
+	for old: String in ["0.2.4.0", "0.2.3.9", "", "9", "9.9.9", "a.b.c.d", "9.9.9.-1", "9.9.9.9.9", "99999999999.0.0.0"]:
+		ok(not Updates.newer(old, "0.2.4.0"), "'%s' is not an update" % old)
+	var up: Node = Updates.new()
+	up.on_page = false
+	for junk: String in ["", "[]", "{", "null", "{\"version\":5}", "{\"version\":\"0.0.0.1\"}", "<html>"]:
+		up.hear(junk.to_utf8_buffer())
+	up.hear(PackedByteArray([0, 255, 254, 3]))
+	ok(up.newest == "", "junk answers show nothing")
+	up.hear("{\"version\":\"99.0.0.0\",\"android\":\"https://bad.example/x.apk\"}".to_utf8_buffer())
+	ok(up.newest == "99.0.0.0" and up.link == Updates.FILES + "latest", "a strange download address is never used")
+	up.hear(("{\"version\":\"99.0.0.0\",\"android\":\"%sdownload/v99.0.0.0/a.apk\"}" % Updates.FILES).to_utf8_buffer())
+	ok(up.link.ends_with("a.apk"), "our own download is")
+	up.free()
+
+	# Sound panel
+	m = game()
+	m._go_home()
+	m._open_sound()
+	var bar: Rect2 = m._slider_rect("music_volume")
+	var ox := Vector2(m._ox(), 0.0)
+	touch(m, true, bar.position + ox + Vector2(180.0, 30.0))
+	var half: int = m.save.data["music_volume"]
+	drag(m, Vector2(-500.0, 5000.0))
+	ok(half > 3 and half < 8 and m.save.data["music_volume"] == 0 and m.save.data["effects_volume"] == 10, "a finger slides the music down and leaves the effects")
+	drag(m, Vector2(5000.0, 0.0))
+	ok(m.save.data["music_volume"] == 10, "and up to full")
+	drag(m, bar.position + ox + Vector2(180.0, 30.0))
+	touch(m, false, bar.position)
+	ok(m.sfx.music_volume < 0.9 and m.sfx.effects_volume == 1.0, "the players follow")
+	m.sfx.enabled = true
+	m._toggle_sound()
+	ok(not m.sfx.enabled and not m.save.data["sound_enabled"], "quiet is quiet")
+	touch(m, true, m._slider_rect("effects_volume").get_center() + ox)
+	touch(m, false, Vector2.ZERO)
+	ok(m.sfx.enabled and m.save.data["effects_volume"] == 5, "moving a slider ends quiet")
+	m._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	ok(not m.sound_panel and m.state == m.State.TITLE, "back closes the panel, not the game")
+	m._start_run(3)
+	steps(m, 1.0)
+	m._pause()
+	m._open_sound()
+	ok(m.state == m.State.PAUSED and not m.sfx._suspended, "the panel opens in a paused race")
+	m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	ok(not m.sound_panel and m.state == m.State.PAUSED and m.sfx._suspended, "leaving the app closes it and stays silent")
+	for junk: Variant in [-5, 99, "x", null, 3.7]:
+		m.save.data["music_volume"] = junk
+		m.save.mend()
+		m._use_volumes()
+		ok(m.sfx.music_volume >= 0.0 and m.sfx.music_volume <= 1.0, "a broken volume is harmless")
+	done(m)
+
 	# Speedometer: the unit follows the country, not the phone's language
 	ok(not GD.uses_mph("Africa/Lusaka", "en_US", 120) and GD.uses_mph("Europe/London", "fr_FR", 0) and GD.uses_mph("America/New_York", "es_MX", -300), "road signs decide km/h or mph")
 	ok(not GD.uses_mph("America/Toronto", "en_US", -300) and GD.uses_mph("", "en_US", -300) and GD.uses_mph("", "en_GB", 60) and not GD.uses_mph("", "en_US", 120) and not GD.uses_mph("", "en", 0), "without a time zone, language and clock decide together")
@@ -386,6 +440,30 @@ func test_layout() -> void:
 					ok(rects[i].size.x >= 44.0 and rects[i].size.y >= 44.0, "%s: button big enough in state %d" % [id, st])
 					for j in i:
 						ok(not rects[i].intersects(rects[j]), "%s: buttons apart in state %d" % [id, st])
+		# The sound panel covers everything behind it, and the update line has its own place
+		m.updates = Updates.new()
+		m.updates.newest = "0.2.99.0"
+		m.on_web = true
+		for st in [m.State.TITLE, m.State.PAUSED]:
+			for open: bool in [false, true]:
+				m.state = st
+				m.sound_panel = open
+				m.queue_redraw()
+				await process_frame
+				await process_frame
+				ok(m.tap_buttons.has("sound_done") == open and (not open or m.tap_buttons.size() == 2), "%s: sound panel stands alone" % id)
+				ok(m.tap_buttons.has("update") == (st == m.State.TITLE and not open), "%s: update line only on the menu" % id)
+				var spots: Array = m.tap_buttons.values()
+				if open:
+					spots.append_array([m._slider_rect("music_volume"), m._slider_rect("effects_volume")])
+				for i in spots.size():
+					ok(Rect2(-4, 0, 552, vp.y).encloses(spots[i]) and spots[i].size.y >= 44.0, "%s: sound and update buttons fit" % id)
+					for j in i:
+						ok(not spots[i].intersects(spots[j]), "%s: sound and update buttons apart" % id)
+		m.sound_panel = false
+		m.updates.free()
+		m.updates = null
+		m.on_web = false
 		# Two-player screens
 		OS.set_environment("RR_RELAY", "ws://127.0.0.1:9")
 		m.duel.open_lobby()

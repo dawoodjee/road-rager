@@ -54,6 +54,24 @@ var enabled := true:
 		enabled = v
 		_refresh()
 
+# 0 to 1. Everything that is not music counts as an effect.
+var music_volume := 1.0:
+	set(v):
+		music_volume = clampf(v, 0.0, 1.0)
+		if _music != null:
+			_music.volume_db = _db(music_volume)
+var effects_volume := 1.0:
+	set(v):
+		effects_volume = clampf(v, 0.0, 1.0)
+		for p in _voices:
+			p.volume_db = _db(effects_volume)
+		if _tire != null:
+			_tire.volume_db = _db(effects_volume)
+
+# Squared, because ears hear half the number as nearly full.
+static func _db(volume: float) -> float:
+	return MASTER_DB + linear_to_db(maxf(0.0001, volume * volume))
+
 var _clips := {}
 var _music_clips := {}
 var _voices: Array[AudioStreamPlayer] = []
@@ -82,6 +100,8 @@ func _ready() -> void:
 	_engine = _make_player()
 	_tire = _make_player()
 	_tire.stream = _bake_tire()
+	music_volume = music_volume
+	effects_volume = effects_volume
 	_refresh()
 
 func _make_player() -> AudioStreamPlayer:
@@ -260,7 +280,7 @@ func set_engine(active: bool, speed_norm: float, is_ev: bool, boosting: bool, fl
 		freq = lerpf(48.0, 130.0, sp) + (28.0 if boosting else 0.0)
 		amp = 0.1 if boosting else 0.062
 	_engine.pitch_scale = maxf(0.1, freq / (float(RATE) / (200.0 if is_ev else 450.0)))
-	_engine.volume_db = MASTER_DB + linear_to_db(amp)
+	_engine.volume_db = _db(effects_volume) + linear_to_db(amp)
 	if not _engine.playing:
 		_engine.play()
 	if flat_tire and not _tire.playing:

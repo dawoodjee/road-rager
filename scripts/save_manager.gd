@@ -19,6 +19,8 @@ const DEFAULTS := {
 	"control_mode": "DRAG",
 	"style_mode": "VECTOR",
 	"sound_enabled": true,
+	"music_volume": 10, # 0 to 10
+	"effects_volume": 10,
 	"coins": 0,
 	"runs": 0,
 	"best_score": 0,

@@ -158,7 +158,7 @@ func _notification(what: int) -> void:
 # ─── WHAT THEY TAP ────────────────────────────────────────────────────────────
 
 const TAPS := {"pick_ev": "Picked electric", "pick_gas": "Picked gas", "map": "Opened the road map", "next": "Went on to the next level", "retry": "Raced again", "pause": "Paused",
-	"vs_open": "Opened two players", "vs_join": "Joined a friend", "menu": "Went to the menu", "sound_toggle": "Sound on or off", "leave": "Went to the page about the game"}
+	"vs_open": "Opened two players", "vs_join": "Joined a friend", "menu": "Went to the menu", "sound_toggle": "Sound on or off", "update": "Took an update", "leave": "Went to the page about the game"}
 
 func tapped(id: String) -> void:
 	var did: String = TAPS.get("vs_join" if id.begins_with("vs_join_") else id, "")
