@@ -10,7 +10,7 @@ run() {
   local guard=()
   case $1 in sound|memory) [ -f /usr/lib/libgmalloc.dylib ] && guard=(DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib MALLOC_STRICT_SIZE=1);; esac
   for g in "${guard[@]}"; do local "$g"; export "${g%%=*}"; done
-  HOME="$OUT/home-$1-$2" SUITE=$1 SHARD=$2 godot --headless --path . -s tests/run_tests.gd >"$log" 2>&1
+  HOME="$OUT/home-$1-$2" SUITE=$1 SHARD=$2 perl -e 'alarm 200; exec @ARGV' godot --headless --path . -s tests/run_tests.gd >"$log" 2>&1
   echo "exit $?" >>"$log"
 }
 for job in "save 0" "rules 0" "layout 0" "abuse 0" "abuse 1" "abuse 2" "bot 0" "bot 1" "human 0" "human 1" "duel 0" "duel 1" "duel 2" "duel 3" "junk 0" "junk 1" "wire 0" "balance 0" "sound 0" "memory 0" "memory 1" "solid 0" "solid 1" "levels 0" "levels 1" "levels 2" "levels 3" "levels 4" "break 0" "audience 0"; do run $job & done

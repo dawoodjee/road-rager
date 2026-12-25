@@ -1,6 +1,6 @@
-# Road Rager: 0.1 to 1.0
+# Road Rager: the plan
 
-Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole plan finished. An iteration ships only when its tests and all the older tests pass.
+Each iteration is a game you can hand to someone. The game stays on `0.x` until it is feature complete. An iteration ships only when its tests and all the older tests pass.
 
 ## At a glance
 
@@ -15,7 +15,7 @@ Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole pla
 | 0.7 | One more go | Endless run, daily run, missions | phone, web, Play closed test |
 | 0.8 | EV vs Gas | Online scores, the team war, challenge links | All |
 | 0.9 | Big world | 4 places to drive through, and players make their own roads | All |
-| 1.0 | Launch | Play Store release, polished web app | All, iOS if licensed |
+| 0.10 | Launch | Play Store release, polished web app | All, iOS if licensed |
 
 **Gameplay first:** stages come early, in 0.2. Bigger world-building waits until the driving and fighting are great.
 
@@ -23,6 +23,7 @@ Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole pla
 
 `0.2.3.1` reads as iteration 2, feature step 3, debugging build 1. The last number is only for debugging: it goes up with every debugging build and returns to 0 at the next feature step.
 
+- After 0.9 comes 0.10, then 0.11, and so on up to 0.999. There is no 1.0 until the game is feature complete.
 - Android's hidden build number only ever goes up, so updates install over the old game and keep saves.
 - Antigravity's early builds also used 0.1 to 0.6. Their branches start with `feat/v0.`, the new ones with `feat/0.`.
 
@@ -95,7 +96,7 @@ Ten iterations. Each is a game you can hand to someone, and 1.0 is the whole pla
 - Build a road or a paint job in the game and share it after review. This is the door for young talent, with small bounties.
 - **Tests:** every shared road can be finished, bad files cannot crash the game, nothing appears without approval.
 
-### 1.0 Launch
+### 0.10 Launch
 - Play Store release, polished web app, first paying sponsors, and iOS if the licence is there.
 - Low-end phone mode, colour-blind and one-hand options, store art.
 - **Tests:** the full suite on real devices, a 14-day closed test, crash-free runs above 99.5%.

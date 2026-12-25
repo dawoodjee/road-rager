@@ -250,6 +250,93 @@ func test_rules() -> void:
 	steps(m, 4.0)
 	ok(m.repairs == 0, "and drives nobody mad")
 	done(m)
+	# Robots
+	m = game(4)
+	ok(m.robots.plan.size() >= 3, "a long road has robots")
+	m.level = 0
+	m._start_run(4)
+	ok(m.robots.plan.size() == 2 and m.robots.plan[0][1] == "cleaner" and m.robots.plan[1][1] == "cleaner", "the first level has only cleaners")
+	var hush := func(g: Node) -> void:
+		g.spawn_timer = 99.0
+		g.rear_spawn_timer = 99.0
+		g.hazard_timer = 99.0
+		g.pickup_timer = 99.0
+		g.next_service_dist = 1e6
+	m.traffic.clear()
+	m.hazards.assign([{"kind": "debris", "x": m._lane_center(2), "y": -100.0, "r": 19.0, "seed": 1.0}, {"kind": "pothole", "x": m._lane_center(0), "y": -100.0, "r": 19.0, "seed": 1.0}])
+	m.robots.spawn("cleaner")
+	m.robots.robots[0].merge({"x": m._lane_center(1), "target_x": m._lane_center(1), "y": 60.0}, true)
+	for i in 60:
+		hush.call(m)
+		m.robots.robots[0]["y"] = maxf(-100.0, m.robots.robots[0]["y"] - 4.0)
+		m.robots.step(DT, 0.0)
+	ok(m.hazards.size() == 1 and m.hazards[0]["kind"] == "pothole", "the cleaner sweeps up car parts, not holes")
+	m.robots.robots[0].merge({"x": m.player_x, "y": m.player_y - 20.0}, true)
+	var before: float = m.hearts
+	var had: int = m.pickups.size()
+	m.robots.step(DT, 0.0)
+	ok(m.robots.robots.is_empty() and m.pickups.size() == had + 1 and m.hearts == before, "hitting a cleaner costs nothing and gives a power-up")
+	for run in 3:
+		m.pickups.clear()
+		m.robots.spawn("police")
+		var cop: Dictionary = m.robots.robots[-1]
+		m.robots.hurt(cop, 1)
+		if run == 0:
+			ok(not cop.get("gone", false), "a police robot survives one hit")
+		m.robots.hurt(cop, 1)
+		m.robots.hurt(cop, 1)
+		if run == 0:
+			ok(cop["gone"] and m.pickups.size() == 1 and m.pickups[0]["kind"] == "weapon", "two hits and it drops one weapon")
+	m.robots.robots.clear()
+	# A bolt can be dodged, and hurts a little when it isn't
+	for dodge: bool in [true, false]:
+		m.hearts = 5.0
+		m.invuln_timer = 0.0
+		m.scrape_timer = 0.0
+		m.robots.shots.assign([{"kind": "bolt", "x": m.player_x, "y": m.player_y - 300.0, "vx": 0.0, "life": 4.0}])
+		m.player_x += 60.0 if dodge else 0.0
+		for i in 80:
+			m.robots.step(DT, 0.0)
+		ok((m.hearts == 5.0) == dodge and m.hearts > 4.5, "a bolt %s" % ("misses you a lane away" if dodge else "hurts a little"))
+		m.player_x = 270.0
+	# Weapons, one by one
+	for id: String in ["missile", "oil", "spikes", "drone"]:
+		for foe: String in ["car", "boss"]:
+			m = game(6)
+			m.traffic.clear()
+			m.hazards.clear()
+			var front: bool = id == "missile" or id == "drone"
+			var y: float = m.player_y + (-260.0 if front else 130.0)
+			if foe == "car":
+				m._spawn_traffic_car(0.0, false)
+				m.traffic[0].merge({"x": m.player_x, "target_x": m.player_x, "y": y, "spd": m.speed, "hp": 1, "max_hp": 1, "can_shift": false, "hothead": false, "heavy": false, "fsd": false}, true)
+			else:
+				m.boss = {"active": true, "hp": 5.0, "max_hp": 5.0, "x": m.player_x, "y": y, "vx": 0.0, "fsd": false, "is_ev": true, "stun_timer": 0.0}
+			m.robots.take(id)
+			ok(m.robots.armed(), "%s is ready to fire" % id)
+			var rounds: int = m.robots.ammo
+			m.robots.fire()
+			ok(m.robots.ammo == rounds - 1, "%s uses one shot" % id)
+			for i in 150:
+				m.robots.step(DT, 1.0 if not front else 0.0)
+			ok(m.traffic[0]["wrecked"] if foe == "car" else m.boss["hp"] < 5.0, "%s hurts a %s" % [id, foe])
+			done(m)
+	m = game(6)
+	m.traffic.clear()
+	m._spawn_service("ambulance")
+	m.traffic[0].merge({"x": m.player_x, "target_x": m.player_x, "y": m.player_y - 200.0}, true)
+	ok(m.robots._target(m.player_x, m.player_y, 900.0).is_empty(), "weapons leave ambulances alone")
+	m.robots.fire()
+	ok(m.robots.shots.is_empty(), "nothing to fire without a weapon")
+	m.robots.take("missile")
+	m.duel.versus = true
+	m.robots.fire()
+	ok(m.robots.shots.is_empty(), "no weapons against a friend, whose phone would not see them")
+	m.duel.versus = false
+	touch(m, true, m.robots.button().get_center() + Vector2(m._ox(), 0.0), 0)
+	ok(m.robots.shots.size() == 1 and m.pointer_id == 0, "the button fires, and the same thumb steers on")
+	touch(m, false, m.robots.button().get_center(), 0)
+	done(m)
 	# Power-ups at the quarters
 	m = game(2)
 	m.hearts = 3.0
@@ -510,6 +597,8 @@ func test_layout() -> void:
 						var n: Rect2 = m._nitro_rect()
 						ok(Rect2(0, vp.y * 0.72, 540, vp.y * 0.28).encloses(n), "%s: nitro sits low, where a thumb rests" % id)
 						ok(absf(n.get_center().x - 270.0) > 170.0, "%s: nitro is in a corner" % id)
+						var w: Rect2 = m.robots.button()
+						ok(Rect2(0, vp.y * 0.72, 540, vp.y * 0.28).encloses(w) and not w.intersects(n), "%s: the weapon button sits beside the nitro" % id)
 				for i in rects.size():
 					ok(Rect2(-4, 0, 552, vp.y).encloses(rects[i]), "%s: button on screen in state %d" % [id, st])
 					ok(rects[i].size.x >= 44.0 and rects[i].size.y >= 44.0, "%s: button big enough in state %d" % [id, st])
@@ -592,11 +681,14 @@ func test_abuse() -> void:
 				18: if r.randf() < 0.1: m._pick_level(r.randi_range(0, 11))
 				19: if r.randf() < 0.05: m.distance += 2500.0
 				20: if r.randf() < 0.05: m._start_run(r.randi_range(0, 99))
+				21: if r.randf() < 0.1: m.robots.take(["missile", "oil", "spikes", "drone"][r.randi_range(0, 3)])
+				22, 23: m.robots.fire()
+				24: if r.randf() < 0.1 and m.state == m.State.PLAYING: m.robots.spawn("police" if r.randf() < 0.5 else "cleaner")
 			m._process(dt)
 			if not (is_finite(m.player_x) and is_finite(m.speed) and is_finite(m.score) and m.player_x > 60.0 and m.player_x < 480.0 and m.hearts >= 0.0 and m.hearts <= 5.0 and m.energy >= 0.0 and m.energy <= 100.0 and m.boost >= 0.0 and m.boost <= 100.0 and m.speed >= 0.0 and m.speed < 500.0):
 				ok(false, "seed %d frame %d: impossible state x=%s speed=%s hearts=%s" % [id, i, m.player_x, m.speed, m.hearts])
 				break
-			if m.traffic.size() > 8 or m.sparks.size() > 400 or m.smoke_puffs.size() > 300 or m.skid_marks.size() > 500 or m.pickups.size() > 8:
+			if m.robots.shots.size() > 60 or m.robots.traps.size() > 60 or m.robots.robots.size() > 20 or m.traffic.size() > 8 or m.sparks.size() > 400 or m.smoke_puffs.size() > 300 or m.skid_marks.size() > 500 or m.pickups.size() > 8:
 				ok(false, "seed %d frame %d: things pile up" % [id, i])
 				break
 		ok(true, "survived")
@@ -640,6 +732,8 @@ func steer(m: Node, lane: int) -> void:
 	m.player_vx = lerpf(m.player_vx, clampf(dx * 5.0, -330.0, 330.0), 0.25)
 	m.pointer_down = true
 	m.drag_throttle = 0.75
+	if m.robots.armed() and (m.traffic.size() > 1 or m.boss.get("active", false)):
+		m.robots.fire()
 	if m.boost > 60.0 and m.boss.get("active", false) and absf(m.boss["x"] - m.player_x) < 90.0:
 		m._try_activate_boost()
 
@@ -1273,6 +1367,12 @@ func test_break() -> void:
 		"half a boss": func(m): m.boss = {"active": true},
 		"boss nowhere": func(m): m._spawn_stage_boss(); m.boss["x"] = INF,
 		"empty hazard": func(m): m.hazards.append({}),
+		"empty robot": func(m): m.robots.robots.append({}),
+		"broken robot": func(m): m.robots.robots.append({"kind": "police", "x": NAN, "y": 200.0, "target_x": 0.0, "hp": 1, "t": 0.0, "hit_cd": 0.0, "aim": 0.0, "spin": 0.0}),
+		"empty shot": func(m): m.robots.shots.append({}),
+		"empty trap": func(m): m.robots.traps.append({}),
+		"unknown weapon": func(m): m.robots.weapon = "banana"; m.robots.ammo = 3,
+		"lost drone": func(m): m.robots.drone_time = 5.0; m.robots.drone_at = Vector2(NAN, 0.0),
 		"empty part": func(m): m.parts.append({}),
 		"broken part": func(m): m.parts.append({"x": NAN, "y": 200.0}),
 		"odd service car": func(m): m.traffic.append({"service": "taxi", "x": 200.0, "y": 300.0}),

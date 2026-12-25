@@ -15,6 +15,7 @@ const PixelFont := preload("res://scripts/pixel_font.gd")
 const Duel := preload("res://scripts/duel.gd")
 const Audience := preload("res://scripts/audience.gd")
 const Updates := preload("res://scripts/updates.gd")
+const Robots := preload("res://scripts/robots.gd")
 
 const W := 540.0
 const H := 960.0
@@ -47,6 +48,7 @@ var prev_play_state := State.PLAYING
 var save
 var sfx
 var duel # the other player, see duel.gd
+var robots # robots, weapons and traps, see robots.gd
 
 var car_id := "volt_hatch"
 var level := 0
@@ -194,6 +196,7 @@ func _ready() -> void:
 	add_child(sfx)
 	_use_volumes()
 	duel = Duel.new(self)
+	robots = Robots.new(self)
 	if soaking:
 		add_child(Soak.new(self))
 	elif Audience.wanted():
@@ -438,6 +441,7 @@ func _start_run(run_seed := -1, classic := false) -> void:
 	quarter = 0
 	service_count = 0
 	next_service_dist = rng.randf_range(700.0, 1100.0)
+	robots.start()
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
@@ -618,6 +622,12 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
+			if state == State.PLAYING and robots.armed() and robots.button().has_point(touch.position - Vector2(_ox(), 0.0)):
+				robots.fire()
+				last_tap_ms = -9999
+				if pointer_id == -1:
+					_grab_pointer(touch.index, touch.position)
+				return
 			if state == State.PLAYING and _nitro_rect().has_point(touch.position - Vector2(_ox(), 0.0)):
 				_try_activate_boost()
 				last_tap_ms = -9999
@@ -662,6 +672,8 @@ func _input(event: InputEvent) -> void:
 				_again()
 			elif state == State.PLAYING:
 				_try_activate_boost()
+		elif event.keycode == KEY_X or event.keycode == KEY_F:
+			robots.fire()
 		elif event.keycode == KEY_SHIFT:
 			if state == State.PLAYING:
 				_try_activate_boost()
@@ -818,6 +830,7 @@ func _repair() -> void:
 		for i in range(group.size() - 1, -1, -1):
 			if _strikes >= 3 or not _whole(group[i]):
 				group.remove_at(i)
+	robots.mend(_strikes >= 3)
 	for tc in traffic:
 		if not tc.has_all(CAR_KEYS):
 			traffic.clear()
@@ -1052,6 +1065,7 @@ func _step(delta: float) -> void:
 
 	_update_spawners(delta)
 	_update_entities(delta, px_per_sec)
+	robots.step(delta, px_per_sec * delta)
 	if duel.versus:
 		duel.step(delta)
 	_update_boss(delta)
@@ -1108,6 +1122,7 @@ func _process_dying(delta: float) -> void:
 	for group in [pickups, hazards, emergency_scenes]:
 		for item in group:
 			item["y"] = float(item["y"]) + px_per_sec * dt
+	robots.coast(dt, px_per_sec * dt)
 	_update_fx(delta, px_per_sec)
 
 	if duel.versus:
@@ -1170,6 +1185,7 @@ func _roll_over_line(delta: float) -> void:
 	for group in [pickups, hazards, emergency_scenes]:
 		for item in group:
 			item["y"] = float(item["y"]) + px * delta
+	robots.coast(delta, px * delta)
 	if fx_rng.randf() < 0.5:
 		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
 		_emit_sparks(fx_rng.randf_range(ROAD_LEFT, ROAD_RIGHT), player_y - fx_rng.randf_range(60.0, 330.0), 4, cols[fx_rng.randi_range(0, 3)])
@@ -1755,6 +1771,15 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 				sfx.play_long_view()
 				Input.vibrate_handheld(28)
 				_emit_sparks(float(pk["x"]), float(pk["y"]), 10, Color("#38bdf8"))
+			elif kind == "weapon":
+				robots.take(str(pk.get("item", "missile")))
+				sfx.play_star()
+				Input.vibrate_handheld(28)
+			elif kind == "nitro":
+				boost = 100.0
+				score += 100
+				sfx.play_boost(is_ev)
+				_emit_sparks(float(pk["x"]), float(pk["y"]), 9, SUN)
 			elif kind == "repair":
 				hearts = minf(MAX_HEARTS, hearts + 2.0)
 				pothole_hits = 0
@@ -2224,6 +2249,7 @@ func _draw() -> void:
 	_draw_skid_marks()
 	_draw_hazards()
 	_draw_parts()
+	robots.draw_ground()
 	_draw_pickups()
 	_draw_traffic()
 	_draw_boss()
@@ -2231,6 +2257,7 @@ func _draw() -> void:
 	var racing := state != State.TITLE and state != State.LOBBY and state != State.MAP
 	if racing:
 		_draw_player()
+		robots.draw_air()
 	_draw_finish_banner()
 	_draw_smoke()
 	_draw_streetlight_glows()
@@ -2247,6 +2274,8 @@ func _draw() -> void:
 		_draw_progress_bar(pal)
 		_draw_top_bar_hud()
 		_draw_nitro()
+		if state == State.PLAYING:
+			robots.draw_button()
 	_draw_takedown_banner()
 	_draw_first_race_hint()
 
@@ -2619,77 +2648,71 @@ func _draw_pickups() -> void:
 	for pk in pickups:
 		var x := float(pk["x"])
 		var y := float(pk["y"])
-		var pulse := 0.86 + 0.14 * sin(float(pk["pulse"]))
+		var at := Vector2(x, y + sin(float(pk["pulse"]) * 0.8) * 2.5)
 		var kind := str(pk.get("kind", "energy"))
 		if kind == "view":
-			_draw_drone_pickup(x, y, pulse)
-		elif kind == "repair":
-			_draw_repair_pickup(x, y, pulse)
-		else:
-			_draw_big_minimal_canister(x, y, bool(pk["is_ev"]), pulse)
+			draw_circle(Vector2(x + 9.0, y + 20.0), 17.0, Color(0, 0, 0, 0.22))
+			robots.draw_drone(at, 1.25, false)
+			continue
+		draw_rect(Rect2(x - 15.0, y - 15.0, 40.0, 48.0), Color(0, 0, 0, 0.24))
+		match kind:
+			"repair":
+				_draw_repair_pickup(at)
+			"nitro":
+				_draw_nitro_pickup(at)
+			"weapon":
+				_draw_weapon_pickup(at, str(pk.get("item", "missile")))
+			_:
+				_draw_energy_pickup(at, bool(pk["is_ev"]))
 
-func _draw_big_minimal_canister(x: float, y: float, is_ev: bool, pulse: float) -> void:
-	var glow := Color(0.15, 0.9, 0.55, 0.24 * pulse) if is_ev else Color(0.98, 0.45, 0.12, 0.24 * pulse)
-	var body_col := Color("#0f766e") if is_ev else Color("#dc2626")
-	var rim_col := Color("#5eead4") if is_ev else Color("#fca5a5")
-	draw_circle(Vector2(x, y), 33.0 * pulse, glow)
-	draw_rect(Rect2(x - 17.0, y - 19.0, 40.0, 46.0), Color(0, 0, 0, 0.28))
+# All power-ups share one look: a dark outline, one bright colour, a small shadow, a gentle bob.
+func _draw_energy_pickup(at: Vector2, is_ev: bool) -> void:
+	if is_ev: # a battery, filling up
+		draw_rect(Rect2(at + Vector2(-9.0, -30.0), Vector2(18.0, 9.0)), INK)
+		draw_rect(Rect2(at + Vector2(-6.0, -27.0), Vector2(12.0, 5.0)), MIST)
+		_pixel_box(Rect2(at + Vector2(-19.0, -24.0), Vector2(38.0, 50.0)), CREAM, INK, 3.0)
+		var level_up := 0.55 + 0.45 * fposmod(wave_time * 0.8, 1.0)
+		draw_rect(Rect2(at + Vector2(-13.0, 20.0 - 38.0 * level_up), Vector2(26.0, 38.0 * level_up)), Color("#5fd068"))
+		_draw_bolt(at + Vector2(0.0, 1.0), 0.72, INK)
+	else: # a jerrycan
+		draw_line(at + Vector2(11.0, -20.0), at + Vector2(20.0, -31.0), INK, 9.0)
+		draw_line(at + Vector2(11.0, -20.0), at + Vector2(19.0, -30.0), SUN, 4.0)
+		draw_rect(Rect2(at + Vector2(-14.0, -29.0), Vector2(20.0, 12.0)), INK, false, 7.0)
+		draw_rect(Rect2(at + Vector2(-14.0, -29.0), Vector2(20.0, 12.0)), MIST, false, 2.5)
+		_pixel_box(Rect2(at + Vector2(-19.0, -22.0), Vector2(38.0, 48.0)), CORAL, INK, 3.0)
+		draw_rect(Rect2(at + Vector2(-13.0, -17.0), Vector2(26.0, 3.0)), CORAL.lightened(0.3))
+		for lean: float in [-1.0, 1.0]:
+			draw_line(at + Vector2(-10.0 * lean, -9.0), at + Vector2(10.0 * lean, 17.0), CORAL.darkened(0.25), 4.0)
+		var drop := PackedVector2Array([at + Vector2(0.0, -9.0), at + Vector2(8.0, 5.0), at + Vector2(5.0, 12.0), at + Vector2(-5.0, 12.0), at + Vector2(-8.0, 5.0)])
+		draw_colored_polygon(drop, CREAM)
 
-	if is_ev:
-		draw_rect(Rect2(x - 13.0, y - 27.0, 6.0, 5.0), Color("#e2e8f0"))
-		draw_rect(Rect2(x + 7.0, y - 27.0, 6.0, 5.0), Color("#38bdf8"))
-	else:
-		draw_line(Vector2(x - 11.0, y - 21.0), Vector2(x - 20.0, y - 30.0), Color("#facc15"), 5.5)
+const BOLT: Array[Vector2] = [Vector2(5, -22), Vector2(-14, 4), Vector2(-2, 4), Vector2(-6, 22), Vector2(14, -5), Vector2(2, -5)]
 
-	var poly := PackedVector2Array([
-		Vector2(x - 15.0, y - 23.0),
-		Vector2(x + 15.0, y - 23.0),
-		Vector2(x + 20.0, y - 17.0),
-		Vector2(x + 20.0, y + 18.0),
-		Vector2(x + 15.0, y + 23.0),
-		Vector2(x - 15.0, y + 23.0),
-		Vector2(x - 20.0, y + 18.0),
-		Vector2(x - 20.0, y - 17.0),
-	])
-	draw_colored_polygon(poly, body_col)
-	draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[4], poly[5], poly[6], poly[7], poly[0]]), Color("#0f172a"), 2.4)
-	draw_rect(Rect2(x - 9.0, y - 19.0, 18.0, 4.5), Color("#0f172a"))
+func _draw_bolt(at: Vector2, sc: float, col: Color) -> void:
+	var bolt := PackedVector2Array()
+	for p: Vector2 in BOLT:
+		bolt.append(at + p * sc)
+	draw_colored_polygon(bolt, col)
 
-	if is_ev:
-		var bolt := PackedVector2Array([
-			Vector2(x + 3.0, y - 11.0),
-			Vector2(x - 9.0, y + 3.0),
-			Vector2(x + 1.0, y + 3.0),
-			Vector2(x - 3.0, y + 16.0),
-			Vector2(x + 10.0, y + 1.0),
-			Vector2(x + 0.0, y + 1.0),
-		])
-		draw_colored_polygon(bolt, Color("#fef08a"))
-	else:
-		draw_rect(Rect2(x - 13.0, y - 10.0, 26.0, 26.0), body_col.darkened(0.18))
-		draw_line(Vector2(x - 10.0, y - 7.0), Vector2(x + 10.0, y + 13.0), rim_col, 3.2)
-		draw_line(Vector2(x + 10.0, y - 7.0), Vector2(x - 10.0, y + 13.0), rim_col, 3.2)
-		draw_rect(Rect2(x - 4.0, y - 1.0, 8.0, 8.0), Color("#facc15"))
+func _draw_nitro_pickup(at: Vector2) -> void: # a bottle
+	draw_rect(Rect2(at + Vector2(-8.0, -31.0), Vector2(16.0, 10.0)), INK)
+	draw_rect(Rect2(at + Vector2(-5.0, -28.0), Vector2(10.0, 6.0)), CREAM)
+	_pixel_box(Rect2(at + Vector2(-15.0, -23.0), Vector2(30.0, 50.0)), SUN, INK, 4.0)
+	draw_rect(Rect2(at + Vector2(-9.0, -16.0), Vector2(4.0, 34.0)), SUN.lightened(0.5))
+	_draw_bolt(at + Vector2(2.0, 3.0), 0.68, INK)
 
-func _draw_drone_pickup(x: float, y: float, pulse: float) -> void:
-	var hover_y := y + sin(wave_time * 7.0) * 3.0
-	draw_circle(Vector2(x + 8.0, y + 15.0), 16.0, Color(0, 0, 0, 0.24))
-	draw_circle(Vector2(x, hover_y), 30.0 * pulse, Color(0.22, 0.74, 0.97, 0.22))
-	var offsets: Array[Vector2] = [Vector2(-17, -16), Vector2(17, -16), Vector2(-17, 16), Vector2(17, 16)]
-	for off in offsets:
-		var rp: Vector2 = Vector2(x, hover_y) + off
-		draw_line(Vector2(x, hover_y), rp, Color("#0f172a"), 3.8)
-		draw_circle(rp, 9.5, Color(0.8, 0.95, 1.0, 0.42))
-		draw_arc(rp, 9.5, wave_time * 22.0, wave_time * 22.0 + 2.2, 8, Color("#e0f2fe"), 2.0)
-	draw_rect(Rect2(x - 8.5, hover_y - 11.0, 17.0, 22.0), Color("#0f172a"))
-	draw_rect(Rect2(x - 6.5, hover_y - 9.0, 13.0, 18.0), Color("#0284c7"))
-	draw_circle(Vector2(x, hover_y - 2.0), 4.5, Color("#67e8f9"))
+func _draw_repair_pickup(at: Vector2) -> void: # a toolbox
+	draw_rect(Rect2(at + Vector2(-10.0, -23.0), Vector2(20.0, 12.0)), INK, false, 7.0)
+	draw_rect(Rect2(at + Vector2(-10.0, -23.0), Vector2(20.0, 12.0)), MIST, false, 2.5)
+	_pixel_box(Rect2(at + Vector2(-24.0, -15.0), Vector2(48.0, 36.0)), CREAM, INK, 3.0)
+	draw_rect(Rect2(at + Vector2(-21.0, -5.0), Vector2(42.0, 3.0)), MIST)
+	_draw_heart_shape(at.x, at.y + 6.0, 15.0, CORAL)
 
-func _draw_repair_pickup(x: float, y: float, pulse: float) -> void:
-	draw_circle(Vector2(x, y), 30.0 * pulse, Color(0.29, 0.87, 0.5, 0.26))
-	draw_rect(Rect2(x - 18.0, y - 16.0, 36.0, 32.0), Color("#f8fafc"))
-	draw_rect(Rect2(x - 18.0, y - 16.0, 36.0, 32.0), Color("#16a34a"), false, 2.8)
-	_draw_heart_shape(x, y, 16.0, Color("#ef4444"))
+func _draw_weapon_pickup(at: Vector2, item: String) -> void: # a crate
+	_pixel_box(Rect2(at + Vector2(-25.0, -25.0), Vector2(50.0, 50.0)), Color("#31457f"), INK, 3.0)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		draw_rect(Rect2(at + corner * 18.0 - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), SUN)
+	robots.draw_icon(item, at, 0.8)
 
 # Upgraded Night Headlamp Beams (soft 2-layer gradient wash — ONLY drawn at night!)
 func _draw_night_headlamp_beams(cx: float, cy: float, cw: float, ch: float, rot: float, is_ev: bool, high_beam: bool) -> void:
@@ -3265,7 +3288,7 @@ func _draw_nitro() -> void:
 			fill.append(c + Vector2.from_angle(a) * (r - 0.5))
 		draw_colored_polygon(fill, CORAL if boosting else (SUN if ready_now else SUN.darkened(0.45)))
 	var bolt := PackedVector2Array()
-	for p: Vector2 in [Vector2(5, -22), Vector2(-14, 4), Vector2(-2, 4), Vector2(-6, 22), Vector2(14, -5), Vector2(2, -5)]:
+	for p: Vector2 in BOLT:
 		bolt.append(c + p * 1.15)
 	draw_colored_polygon(bolt, CREAM)
 	bolt.append(bolt[0])
