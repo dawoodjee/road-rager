@@ -13,6 +13,7 @@ const Soak = preload("res://scripts/soak.gd")
 const Guard := preload("res://scripts/guard.gd")
 const PixelFont := preload("res://scripts/pixel_font.gd")
 const Duel := preload("res://scripts/duel.gd")
+const Audience := preload("res://scripts/audience.gd")
 
 const W := 540.0
 const H := 960.0
@@ -32,6 +33,7 @@ const RESULT_LOCK := 0.6 # ignore frantic taps when the result card appears
 const MAX_STEP := 1.0 / 30.0 # physics never takes a bigger step than this
 const MAX_FRAME := 0.1 # a lag spike never skips more than this
 const STAR_HEARTS := 3.0
+const KEY_STEER := 2600.0 # arrow keys: across one lane in about a third of a second
 const PX_PER_M := 2.45 / 0.24 # screen pixels per metre of road
 const FINISH_ROLL := 1.5 # roll over the line before the result card
 const SLOWMO_TIME := 0.9
@@ -119,12 +121,14 @@ var wave_time := 0.0
 var last_pickup_dist := 0.0
 var next_emergency_dist := 1400.0
 var last_run_summary := {}
+var audience: Audience = null # counts races without knowing who plays; null in tests and debug builds
 var takedown_banner_text := ""
 var takedown_banner_sub := ""
 var takedown_banner_timer := 0.0
 
 # Final 20% Center-Screen Boss Pause Intro & Boss state
 var boss_intro_done := false
+var mph := false # the speedometer follows the country
 var boss_intro_timer := 0.0
 var boss_spawned := false
 var boss_defeated := false
@@ -169,6 +173,7 @@ func _ready() -> void:
 	if not GameData.CARS.has(car_id) or not GameData.CARS[car_id]["starter"]:
 		car_id = "volt_hatch"
 	letters = PixelFont.new()
+	mph = GameData.uses_mph(_time_zone(), OS.get_locale(), int(Time.get_time_zone_from_system()["bias"]))
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	level = clampi(int(save.data["level"]), 0, GameData.LEVELS.size() - 1)
 	if not save.level_open(level):
@@ -182,6 +187,9 @@ func _ready() -> void:
 	duel = Duel.new(self)
 	if soaking:
 		add_child(Soak.new(self))
+	elif Audience.wanted():
+		audience = Audience.new(self)
+		add_child(audience)
 
 	_read_safe_area()
 	_update_layout_metrics()
@@ -189,6 +197,14 @@ func _ready() -> void:
 	if get_tree().current_scene == self and not on_web: # the web page has its own, while it downloads
 		intro = INTRO_TIME
 	queue_redraw()
+
+func _time_zone() -> String:
+	if on_web:
+		return str(JavaScriptBridge.eval("(function(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){return ''}})()", true))
+	return Audience.zone_here()
+
+func _shown_speed() -> int:
+	return roundi(speed * (0.621371 if mph else 1.0))
 
 func _vp() -> Vector2:
 	var sz := get_viewport_rect().size
@@ -330,6 +346,8 @@ func _pick_level(i: int) -> void:
 
 # `classic` is the plain 7.5 km road that two players race on.
 func _start_run(run_seed := -1, classic := false) -> void:
+	if audience != null:
+		audience.race_ended("quit") # started over from the pause menu
 	var lv: Dictionary = GameData.LEVELS[level]
 	level_rules = {} if classic else lv
 	level_heat = Vector2(0.0, 1.0) if classic else Vector2(lv["heat"][0], lv["heat"][1])
@@ -410,6 +428,8 @@ func _start_run(run_seed := -1, classic := false) -> void:
 	sfx.set_music(SoundFX.MusicMode.SCENIC)
 	save.data["selected_car"] = car_id
 	save.save_data()
+	if audience != null:
+		audience.race_started(classic)
 
 func _toggle_sound() -> void:
 	sfx.enabled = not sfx.enabled
@@ -419,6 +439,8 @@ func _toggle_sound() -> void:
 func _try_activate_boost() -> void:
 	if state == State.PLAYING and not boosting and boost >= 25.0:
 		boosting = true
+		if audience != null:
+			audience.nitros += 1
 		shake = maxf(shake, 4.0)
 		sfx.play_boost(_is_ev())
 		Input.vibrate_handheld(30)
@@ -535,6 +557,8 @@ func _again() -> void:
 		_start_run()
 
 func _go_home() -> void:
+	if audience != null:
+		audience.race_ended("quit")
 	duel.leave()
 	state = State.TITLE
 	world_zoom = 1.0
@@ -624,6 +648,8 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 		var rect: Rect2 = tap_buttons[id]
 		if rect.has_point(pos):
 			tap_buttons.clear() # one tap, one action: the next frame lays out fresh buttons
+			if audience != null:
+				audience.tapped(str(id))
 			match id:
 				"pick_ev":
 					car_id = "volt_hatch"
@@ -890,7 +916,7 @@ func _step(delta: float) -> void:
 		if Input.is_key_pressed(KEY_D):
 			key_steer += 1.0
 	if key_steer != 0.0:
-		player_vx += key_steer * 1400.0 * handling * delta
+		player_vx += key_steer * KEY_STEER * handling * delta
 
 	var throttle := 0.3
 	if Input.is_action_pressed("ui_up") or Input.is_key_pressed(KEY_W):
@@ -1069,6 +1095,8 @@ func _finish_run(cleared: bool, reason := "") -> void:
 	roll_dist = 0.0
 	slowmo_timer = 0.0
 	stars = [cleared, cleared and boss_defeated, cleared and hearts >= STAR_HEARTS]
+	if audience != null:
+		audience.race_ended("won" if cleared else "lost", reason)
 	sfx.set_engine(false, 0.0, _is_ev(), false, false)
 	sfx.set_music(SoundFX.MusicMode.NONE)
 	if duel.versus: # kept apart from solo scores
@@ -2336,17 +2364,32 @@ func _draw_hazards() -> void:
 			draw_circle(Vector2(x - 4.0, y - 3.0), r * 0.35, Color(0.38, 0.28, 0.62, 0.55))
 			draw_circle(Vector2(x + 4.0, y + 2.0), r * 0.22, Color(0.16, 0.65, 0.72, 0.45))
 		else:
-			var s := float(hz.get("seed", 0.0))
-			var rim := PackedVector2Array()
-			var core := PackedVector2Array()
-			for k in 7:
-				var ang := s + float(k) * (TAU / 7.0)
-				var rad := r * (0.82 + 0.25 * sin(float(k) * 2.3 + s))
-				rim.append(Vector2(x, y) + Vector2(cos(ang), sin(ang)) * rad)
-				core.append(Vector2(x, y + 1.5) + Vector2(cos(ang), sin(ang)) * (rad * 0.66))
-			draw_colored_polygon(rim, Color("#272a30"))
-			draw_colored_polygon(core, Color("#0b0e14"))
-			draw_polyline(PackedVector2Array([rim[0], rim[1], rim[2], rim[3]]), Color("#64748b"), 1.8)
+			_draw_pothole(Vector2(x, y), r, float(hz.get("seed", 0.0)))
+
+# A worn, round hole: crumbled edge, sloping wall, dark bottom, a few cracks and crumbs.
+func _draw_pothole(at: Vector2, r: float, s: float) -> void:
+	var road: Color = _pal()["road"]
+	var rings: Array[PackedVector2Array] = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
+	for k in 28:
+		var a := float(k) * TAU / 28.0
+		var far := r * (0.94 + 0.08 * sin(a * 2.0 + s) + 0.05 * sin(a * 3.0 + s * 2.1) + 0.025 * sin(a * 7.0 + s))
+		var p := Vector2(cos(a), sin(a) * 0.86) * far
+		rings[0].append(at + p * 1.2)
+		rings[1].append(at + p * 1.02)
+		rings[2].append(at + p * 0.9 + Vector2(0.0, -0.8))
+		rings[3].append(at + p * 0.66 + Vector2(0.0, -2.2))
+	for i in 4:
+		var a := s + float(i) * 1.7
+		var out := Vector2(cos(a), sin(a) * 0.86)
+		var bend := Vector2(-out.y, out.x) * (3.0 if i % 2 == 0 else -3.0)
+		draw_polyline(PackedVector2Array([at + out * r, at + out * r * 1.28 + bend, at + out * r * 1.52]), road.darkened(0.42), 1.6)
+	draw_colored_polygon(rings[0], road.darkened(0.16))
+	draw_colored_polygon(rings[1], road.lightened(0.24))
+	draw_colored_polygon(rings[2], road.darkened(0.5))
+	draw_colored_polygon(rings[3], road.darkened(0.82))
+	for i in 5:
+		var a := s * 1.3 + float(i) * 1.26
+		draw_circle(at + Vector2(cos(a), sin(a) * 0.86) * r * (1.16 + 0.07 * float(i % 3)), 1.2 + 0.4 * float(i % 2), road.lightened(0.3))
 
 func _draw_pickups() -> void:
 	for pk in pickups:
@@ -2792,9 +2835,13 @@ func _draw_boss_intro_modal() -> void:
 	_draw_car_shape(130.0, cy + 2.0, 50.0, 92.0, Color("#111827"), Color("#22d3ee") if boss_is_ev else Color("#f59e0b"), -0.14, true, boss_is_ev, "cyber" if boss_is_ev else "muscle", true, true, false, true)
 	_say(Vector2(198.0, cy - 40.0), "WARNING", HORIZONTAL_ALIGNMENT_CENTER, 286.0, 22, Color(SUN, pulse))
 	_say(Vector2(198.0, cy + 26.0), "BOSS", HORIZONTAL_ALIGNMENT_CENTER, 286.0, 64, CREAM)
-	var hp := int(level_rules.get("boss", 5.0))
-	for i in hp:
-		_draw_heart_shape(341.0 + (float(i) - float(hp - 1) * 0.5) * 28.0, cy + 66.0, 17.0, CORAL, 1.0)
+	# How hard this boss is: a word and five rising bars
+	var hard := GameData.boss_grade(float(level_rules.get("boss", 5.0)))
+	var heat_col := SUN.lerp(CORAL, float(hard - 1) / 4.0)
+	_say(Vector2(198.0, cy + 58.0), GameData.BOSS_GRADES[hard - 1], HORIZONTAL_ALIGNMENT_CENTER, 286.0, 25, heat_col)
+	for i in 5:
+		var tall := 10.0 + float(i) * 4.0
+		draw_rect(Rect2(287.0 + float(i) * 22.0, cy + 96.0 - tall, 18.0, tall), heat_col if i < hard else INK_SOFT)
 
 func _draw_takedown_banner() -> void:
 	if takedown_banner_timer <= 0.0:
@@ -2861,13 +2908,17 @@ func _draw_top_bar_hud() -> void:
 	draw_rect(Rect2(-ox, _hud_h() - 4.0, vp.x, 4.0), CREAM)
 	draw_set_transform(Vector2(ox, safe_top), 0.0, Vector2.ONE) # below the camera cut-out
 
-	for h_i in 5:
-		_draw_heart_shape(26.0 + float(h_i) * 27.0, 37.0, 19.0, CORAL, clampf(hearts - float(h_i), 0.0, 1.0))
+	# Left: life over battery or fuel, two strips of the same size
+	var life := Rect2(44.0, 13.0, 136.0, 22.0)
+	draw_colored_polygon(_make_heart_poly(28.0, 24.5, 19.0), CORAL)
+	_pixel_box(life, INK.darkened(0.35), CREAM, 3.0)
+	var left := clampf(hearts / MAX_HEARTS, 0.0, 1.0)
+	if left > 0.0: # drains from right to left
+		draw_rect(Rect2(life.position + Vector2(6.0, 6.0), Vector2(maxf(2.0, 124.0 * left), 10.0)), CORAL)
 
-	# Battery or fuel, four bars
-	var b := Rect2(168.0, 22.0, 104.0, 30.0)
+	var b := Rect2(44.0, 41.0, 136.0, 22.0)
+	_draw_energy_mark(Vector2(28.0, 52.0))
 	_pixel_box(b, INK.darkened(0.35), Color("#4ade80") if regen_active else CREAM, 3.0)
-	draw_rect(Rect2(b.end.x, b.position.y + 9.0, 5.0, 12.0), CREAM)
 	var bars := 0 if energy <= 0.5 else ceili(energy / 25.0)
 	var col := Color("#5fd068")
 	if bars <= 1:
@@ -2875,7 +2926,11 @@ func _draw_top_bar_hud() -> void:
 	elif bars == 2:
 		col = SUN
 	for i in bars:
-		draw_rect(Rect2(b.position.x + 8.0 + float(i) * 23.0, b.position.y + 7.0, 19.0, 16.0), Color("#a7f3ae") if regen_active and i == bars - 1 else col)
+		draw_rect(Rect2(b.position.x + 6.0 + float(i) * 32.0, b.position.y + 6.0, 28.0, 10.0), Color("#a7f3ae") if regen_active and i == bars - 1 else col)
+
+	# Middle: speed, in the unit on the road signs of this country
+	_say(Vector2(200.0, 44.0), str(_shown_speed()), HORIZONTAL_ALIGNMENT_CENTER, 140.0, 35, CREAM)
+	_say(Vector2(200.0, 63.0), "MPH" if mph else "KM/H", HORIZONTAL_ALIGNMENT_CENTER, 140.0, 15, MIST)
 
 	if long_view_timer > 0.0:
 		draw_rect(Rect2(0.0, HUD_H - 4.0, W * clampf(long_view_timer / LONG_VIEW_DURATION, 0.0, 1.0), 4.0), Color("#38d6e8"))
@@ -2886,6 +2941,18 @@ func _draw_top_bar_hud() -> void:
 		draw_rect(Rect2(501.0, 26.0, 7.0, 23.0), CREAM)
 		draw_rect(Rect2(514.0, 26.0, 7.0, 23.0), CREAM)
 	_set_ui_transform()
+
+# A small bolt for electric, a drop for gas.
+func _draw_energy_mark(c: Vector2) -> void:
+	var pts := PackedVector2Array()
+	if _is_ev():
+		for p: Vector2 in [Vector2(3, -11), Vector2(-7, 2), Vector2(-1, 2), Vector2(-3, 11), Vector2(7, -3), Vector2(1, -3)]:
+			pts.append(c + p)
+	else:
+		pts.append(c + Vector2(0, -11))
+		for k in 9:
+			pts.append(c + Vector2(0, 3) + Vector2.from_angle(-0.45 + float(k) * (PI + 0.9) / 8.0) * 7.5)
+	draw_colored_polygon(pts, SUN)
 
 # ─── LOOK ─────────────────────────────────────────────────────────────────────
 
@@ -3209,8 +3276,9 @@ func _draw_star_goal(i: int, cx: float, cy: float, col: Color) -> void:
 			draw_rect(Rect2(cx - 5.0, cy - 4.0, 10.0, 5.0), Color("#0f172a"))
 			draw_colored_polygon(PackedVector2Array([Vector2(cx - 9.0, cy - 9.0), Vector2(cx - 9.0, cy - 15.0), Vector2(cx - 4.0, cy - 11.0), Vector2(cx, cy - 16.0), Vector2(cx + 4.0, cy - 11.0), Vector2(cx + 9.0, cy - 15.0), Vector2(cx + 9.0, cy - 9.0)]), Color("#ef4444"))
 		2:
-			for h_i in 3:
-				draw_colored_polygon(_make_heart_poly(cx + float(h_i - 1) * 15.0, cy, 12.0), col)
+			# the life strip, still three fifths full
+			draw_rect(Rect2(cx - 22.0, cy - 7.0, 44.0, 14.0), col, false, 2.0)
+			draw_rect(Rect2(cx - 19.0, cy - 4.0, 23.0, 8.0), col)
 
 func _draw_countdown() -> void:
 	var beat := fmod(countdown_timer, 0.5) / 0.5

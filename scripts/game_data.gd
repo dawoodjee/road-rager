@@ -286,3 +286,24 @@ const LEVELS := [
 	{"name": "RUSH HOUR", "look": "VECTOR", "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1},
 	{"name": "LAST COAST", "look": "SYNTH", "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
 ]
+
+# What the boss card says, from the first boss to the last.
+const BOSS_GRADES: Array[String] = ["EASY", "TOUGH", "MEAN", "BRUTAL", "INSANE"]
+
+static func boss_grade(life: float) -> int:
+	return clampi(roundi(life) - 1, 1, 5)
+
+# Places whose road signs are in miles an hour. The time zone says where the phone is, its language does not.
+const MPH_ZONES: Array[String] = ["US/", "America/New_York", "America/Detroit", "America/Chicago", "America/Denver", "America/Boise", "America/Phoenix", "America/Los_Angeles",
+	"America/Anchorage", "America/Juneau", "America/Sitka", "America/Nome", "America/Yakutat", "America/Metlakatla", "America/Adak", "America/Menominee", "America/Indiana/",
+	"America/Kentucky/", "America/North_Dakota/", "America/Puerto_Rico", "America/St_Thomas", "Pacific/Honolulu", "Pacific/Guam", "Europe/London", "Europe/Belfast", "Europe/Jersey",
+	"Europe/Guernsey", "Europe/Isle_of_Man", "GB", "America/Nassau", "America/Belize", "America/Cayman", "Africa/Monrovia"]
+
+static func uses_mph(zone: String, locale: String, minutes: int) -> bool:
+	if zone != "":
+		for place in MPH_ZONES:
+			if zone.begins_with(place):
+				return true
+		return false
+	# No zone name (a computer): trust the language only where the clock agrees
+	return (locale.contains("_US") and minutes <= -240) or (locale.contains("_GB") and minutes >= 0 and minutes <= 60)

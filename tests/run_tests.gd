@@ -1,7 +1,9 @@
 extends SceneTree
 # Usage: tests/run_all.sh   (or: SUITE=rules godot --headless --path . -s tests/run_tests.gd)
-# Suites: save, rules, layout, abuse, bot, human, duel, junk, wire, balance, sound, memory, solid, levels, break. SHARD picks the seeds or the car.
+# Suites: save, rules, layout, abuse, bot, human, duel, junk, wire, balance, sound, memory, solid, levels, break, audience. SHARD picks the seeds or the car.
 
+const Audience := preload("res://scripts/audience.gd")
+const GD := preload("res://scripts/game_data.gd")
 const Main := preload("res://scenes/Main.tscn")
 const SaveManager := preload("res://scripts/save_manager.gd")
 const FakeLink := preload("res://tests/fake_link.gd")
@@ -33,6 +35,7 @@ func _initialize() -> void:
 		"solid": test_solid()
 		"levels": test_levels()
 		"break": await test_break()
+		"audience": test_audience()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -188,6 +191,40 @@ func test_rules() -> void:
 	steps(m, 2.4)
 	ok(m.state == m.State.WIN and m.finish_roll <= 0.0 and m.result_time > 0.3, "the result card follows by itself")
 	ok(m.distance == kept and m.save.data["runs"] == saved, "the roll changes no result")
+	done(m)
+	# Speedometer: the unit follows the country, not the phone's language
+	ok(not GD.uses_mph("Africa/Lusaka", "en_US", 120) and GD.uses_mph("Europe/London", "fr_FR", 0) and GD.uses_mph("America/New_York", "es_MX", -300), "road signs decide km/h or mph")
+	ok(not GD.uses_mph("America/Toronto", "en_US", -300) and GD.uses_mph("", "en_US", -300) and GD.uses_mph("", "en_GB", 60) and not GD.uses_mph("", "en_US", 120) and not GD.uses_mph("", "en", 0), "without a time zone, language and clock decide together")
+	m = game()
+	m.speed = 200.0
+	m.mph = false
+	var kmh: int = m._shown_speed()
+	m.mph = true
+	ok(kmh == 200 and m._shown_speed() == 124, "200 km/h is 124 mph")
+	# Boss levels go up and never leave the list
+	var last_grade := 0
+	for lv: Dictionary in GD.LEVELS:
+		var g: int = GD.boss_grade(lv["boss"])
+		ok(g >= last_grade and g >= 1 and g <= GD.BOSS_GRADES.size(), "%s boss level %d" % [lv["name"], g])
+		last_grade = g
+	ok(last_grade == 5, "the last boss is the hardest")
+	# Arrow keys cross a lane quickly
+	for car: String in ["volt_hatch", "pony_gt"]:
+		m.car_id = car
+		m.state = m.State.PLAYING
+		m.traffic.clear()
+		m.hazards.clear()
+		m.player_x = 200.0
+		m.player_vx = 0.0
+		m.spawn_timer = 99.0
+		m.hazard_timer = 99.0
+		Input.action_press("ui_right")
+		var took := 0.0
+		while m.player_x < 292.0 and took < 2.0:
+			steps(m, 1.0 / 60.0)
+			took += 1.0 / 60.0
+		Input.action_release("ui_right")
+		ok(took < 0.45, "%s: arrow keys cross a lane in %.2f s" % [car, took])
 	done(m)
 	# Slow motion ends by itself
 	m = game()
@@ -1159,3 +1196,75 @@ func test_break() -> void:
 	m._pause()
 	done(m)
 	ok(Guard.new(dir).bad_exits == 0, "a normal exit clears it")
+
+# ─── AUDIENCE ─────────────────────────────────────────────────────────────────
+
+# Nothing is sent here: there is no web page and no HTTP node.
+func test_audience() -> void:
+	ok(not Audience.wanted(), "tests and debug builds are never counted")
+	var file := "user://audience_test.json"
+	var fresh := func(zone: String) -> Node:
+		var a := Audience.new(null)
+		a.path = file
+		a.key = Audience._random()
+		a._open(zone)
+		return a
+	DirAccess.remove_absolute(file)
+	var a: Node = fresh.call("Africa/Lusaka")
+	ok(a.key.length() == 16 and a.waiting[0][0] == "visit", "a visit is told first")
+	ok(a.waiting[0][2]["known"] == 0 and a.waiting[0][2]["away"] == -1 and a.waiting[0][2]["times"] == 1, "first time")
+	a.free()
+	var long_ago := Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_datetime_string(Audience._today())) - 5 * 86400)
+	put(file, JSON.stringify({"first": long_ago, "last": long_ago, "times": 2, "waiting": [["more", "00", {}], 7]}))
+	a = fresh.call("Africa/Lusaka")
+	ok(a.waiting.size() == 3 and a.waiting[1][2]["known"] == 5 and a.waiting[1][2]["away"] == 5 and a.waiting[1][2]["times"] == 3, "back after five days, old messages kept")
+	a.free()
+	a = fresh.call("Europe/Paris")
+	ok(a.waiting[-2][2]["known"] == -1 and not FileAccess.get_file_as_string(file).contains("first"), "Europe is not remembered")
+	for i in 100:
+		a._say("more", {"seconds": 1})
+	ok(a.waiting.size() == Audience.MOST, "a phone that is always offline keeps a short list")
+	a.free()
+	var bad: Array[String] = ["", "null", "[]", "{", "{\"first\":5,\"last\":null,\"waiting\":{}}", "{\"first\":\"yesterday!\",\"last\":\"2026-13-99\",\"times\":\"x\"}"]
+	for text in bad:
+		put(file, text)
+		a = fresh.call("Asia/Tokyo")
+		ok(a.waiting[0][2]["known"] == 0, "a broken file starts again: " + text)
+		a.free()
+
+	# A real race, start to end.
+	var m := game(5)
+	m.audience = Audience.new(m)
+	m.audience.path = file
+	m.audience.key = "0123456789abcdef"
+	m._pick_level(0)
+	m._start_run(5)
+	steps(m, 2.0)
+	m._try_activate_boost()
+	m.audience.tapped("pause")
+	m.audience.tapped("lvl_3") # not worth telling
+	m._start_run(6) # started over
+	m._finish_run(false, "0% BATT")
+	m._go_home() # already told
+	var told: Array = m.audience.waiting.filter(func(w: Array) -> bool: return w[0] == "race")
+	var how: Array = told.map(func(w: Array) -> String: return w[2]["result"])
+	ok(how == ["left", "quit", "left", "lost"], "each race is told at its start and its end: %s" % [how])
+	ok(told[0][2]["race"] == told[1][2]["race"] and told[1][2]["race"] != told[2][2]["race"], "one name per race")
+	ok(told[1][2]["level"] == 1 and told[1][2]["seconds"] >= 1 and told[3][2]["reason"] == "0 percent BATT", "what happened in it")
+	ok(told[1][2]["nitros"] == 1 and told[3][2]["nitros"] == 0 and told[1][2]["boss"] == 0, "nitro and boss are told for each race")
+	var taps: Array = []
+	for w: Array in m.audience.waiting:
+		taps.append_array(w[2].get("did", []))
+	taps.append_array(m.audience._did)
+	ok(taps == ["Paused"], "what they tapped, once: %s" % [taps])
+	m.audience._did.clear()
+	m.audience._memory = {"played": 100.0}
+	m.audience._since = Time.get_ticks_msec() - 5000 if Time.get_ticks_msec() > 5000 else 1
+	m.audience._did.append_array(["Paused", "Paused"])
+	m.audience._tell_time()
+	var last: Array = m.audience.waiting[-1]
+	ok(last[0] == "more" and last[2]["did"] == ["Paused", "Paused"] and int(m.audience._memory["played"]) == 100 + int(last[2]["seconds"]) and m.audience._did.is_empty(), "play time adds up on the phone")
+	m.audience.free()
+	m.audience = null
+	done(m)
+	DirAccess.remove_absolute(file)
