@@ -2045,7 +2045,10 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 				Input.vibrate_handheld(28)
 				_emit_sparks(float(pk["x"]), float(pk["y"]), 10, Color("#38bdf8"))
 			elif kind == "weapon":
-				robots.take(str(pk.get("item", "missile")))
+				if duel.versus:
+					duel.open_crate()
+				else:
+					robots.take(str(pk.get("item", "missile")))
 				sfx.play_star()
 				Input.vibrate_handheld(28)
 			elif kind == "nitro":
@@ -2570,6 +2573,7 @@ func _draw() -> void:
 		_draw_player()
 		_off_bend()
 		robots.draw_air()
+		duel.draw_missiles()
 		_off_bend()
 	_draw_finish_banner()
 	_off_bend()
@@ -2592,6 +2596,7 @@ func _draw() -> void:
 		_draw_nitro()
 		if state == State.PLAYING:
 			robots.draw_button()
+			duel.draw_warning()
 	_draw_story()
 	_draw_takedown_banner()
 	_draw_first_race_hint()

@@ -40,6 +40,7 @@ func _initialize() -> void:
 		"endless": test_endless()
 		"knockout": test_knockout()
 		"bosses": test_bosses()
+		"missile": test_missile()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -1906,3 +1907,82 @@ func test_bosses() -> void:
 		ok((story.size() == 2) == (i % 3 == 0), "road %d %s a story" % [i + 1, "has" if i % 3 == 0 else "has no"])
 		for line: String in story:
 			ok(line.length() <= 34, "story fits: " + line)
+
+# The missile for number 1: warns, can be dodged, hurts once, and both games agree.
+func test_missile() -> void:
+	var net: Array = NETS[shard % 4]
+	for dodge: bool in [false, true]:
+		for who in 2: # the host behind, then the guest
+			var name := "%s %s %s" % [net[0], "dodge" if dodge else "stay", "host" if who == 0 else "guest"]
+			var g := duelists(FakeLink.pair(50 + who, net[1], net[2], net[3]))
+			both(g, 4.0, false)
+			var back: Node = g[who]
+			var front: Node = g[1 - who]
+			for m in g:
+				m.traffic.clear()
+				m.hazards.clear()
+				m.pickups.clear()
+				m.duel._track_i = 99999
+				m.spawn_timer = 99.0
+				m.rear_spawn_timer = 99.0
+				m.hearts = 5.0
+			front.distance = back.distance + 200.0
+			both(g, 0.6, false)
+			for m in g:
+				m.boost = 0.0
+			front.duel.open_crate()
+			ok(front.boost >= 50.0 and not front.robots.armed(), "%s: in front the crate is nitro" % name)
+			front.robots.weapon = "missile"
+			front.robots.ammo = 1
+			front.robots.fire()
+			ok(front.duel.outgoing.is_empty() and front.robots.ammo == 1, "%s: number 1 cannot fire" % name)
+			front.robots.weapon = ""
+			back.duel.open_crate()
+			ok(back.robots.armed() and back.robots.ammo == 1, "%s: behind it is a missile" % name)
+			back.robots.fire()
+			ok(not back.duel.outgoing.is_empty() and not back.robots.armed(), "%s: it flies" % name)
+			var warned := 0
+			var hurt := 0.0
+			var side := 1.0
+			for i in 60 * 6:
+				for m in g:
+					m.spawn_timer = 99.0
+					m.rear_spawn_timer = 99.0
+					m.traffic.clear()
+					m.invuln_timer = 0.0
+				if not front.duel.incoming.is_empty():
+					warned += 1
+					var left: float = front.duel.incoming["t"] - front.duel.clock
+					if left > front.duel.LOCK:
+						side = 1.0 if front.player_x < 270.0 else -1.0
+					elif dodge:
+						front.player_vx = side * 330.0
+				var before: float = front.hearts
+				both(g, DT, false)
+				hurt += maxf(0.0, before - front.hearts)
+			ok(warned >= 45, "%s: warned for %d frames" % [name, warned])
+			ok(hurt < 0.01 if dodge else absf(hurt - 1.0) < 0.01, "%s: lost %.2f" % [name, hurt])
+			ok(back.duel.outgoing.is_empty() and front.duel.incoming.is_empty(), "%s: nothing left in the air" % name)
+			ok((back.score >= 500) == (not dodge) or back.takedown_banner_text == ("MISSED" if dodge else "HIT!"), "%s: the shooter hears how it went, '%s'" % [name, back.takedown_banner_text])
+			# Paused when it lands: it misses, and nothing breaks
+			back.distance = front.distance - 200.0
+			both(g, 0.6, false)
+			back.duel.open_crate()
+			back.robots.fire()
+			both(g, 0.7, false)
+			front._pause()
+			var kept: float = front.hearts
+			both(g, 4.0, false)
+			ok(front.hearts == kept and front.duel.incoming.is_empty() and back.duel.outgoing.is_empty() and front.repairs == 0 and back.repairs == 0, "%s: harmless while paused" % name)
+			# The friend leaves with a missile in the air
+			front._resume()
+			both(g, 4.0, false)
+			front.distance = back.distance + 200.0
+			both(g, 0.6, false)
+			back.duel.open_crate()
+			back.robots.fire()
+			back._go_home()
+			both([front], 12.0, false)
+			ok(front.duel.incoming.is_empty() and front.duel.link == null and front.repairs == 0, "%s: gone with the friend" % name)
+			for m in g:
+				done(m)

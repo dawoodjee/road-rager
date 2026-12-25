@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Robots, weapons and traps. Solo races only: a friend's phone knows nothing about these.
+# Robots, weapons and traps. Two-player races only have the missile, see duel.gd.
 #
 # Cleaner robot: sweeps the road, gives up a power-up when you hit it.
 # Police robot: keeps ahead of you and shoots. Ram it twice, or hit it with nitro, to take its weapon.
@@ -228,11 +228,21 @@ func take(id: String) -> void:
 	m._add_popup(m.player_x, m.player_y - 60.0, {"missile": "MISSILES", "oil": "OIL TRAP", "spikes": "SPIKES", "drone": "GUN DRONE"}[weapon], CREAM, false)
 
 func armed() -> bool:
-	return weapon != "" and ammo > 0 and not m.duel.versus
+	return weapon != "" and ammo > 0 and (m.duel.can_fire() if m.duel.versus else true)
 
 func fire() -> void:
 	if m.state != m.State.PLAYING or not armed():
 		return
+	if m.duel.versus:
+		m.duel.launch()
+	else:
+		_use()
+	Input.vibrate_handheld(30)
+	ammo -= 1
+	if ammo <= 0:
+		weapon = ""
+
+func _use() -> void:
 	match weapon:
 		"missile":
 			shots.append({"kind": "missile", "x": m.player_x, "y": m.player_y - 44.0, "vx": 0.0, "life": 2.6})
@@ -245,10 +255,6 @@ func fire() -> void:
 		_:
 			traps.append({"kind": weapon, "x": m.player_x, "y": m.player_y + 62.0})
 			m.sfx.play_oil_slip()
-	Input.vibrate_handheld(30)
-	ammo -= 1
-	if ammo <= 0:
-		weapon = ""
 
 # The boss first, then a police robot, then the nearest car straight ahead. Never an ambulance.
 func _target(x: float, y: float, far: float) -> Dictionary:

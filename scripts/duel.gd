@@ -18,7 +18,7 @@ const LobbyUI := preload("res://scripts/lobby_ui.gd")
 
 const SITE := "example.com/games/rager/play" # the playable web game. The landing page is one step up, at /games/rager.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
-const PROTOCOL := 4
+const PROTOCOL := 5
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.
 const CATCH_UP := 16.0 # most extra speed for the player behind
 
@@ -28,11 +28,12 @@ const SILENCE_LIMIT := 10.0
 const GO_DELAY := 1.5
 const MEET_TIME := 1.4
 const MAX_CARS := 10
+const LOCK := 0.42 # seconds before it lands that a missile stops following you
 const LONG_ROAD := 60000.0 # a knockout never gets this far
 const CAR_BYTES := 32
 const STATE_BYTES := 32
 
-enum Msg { HELLO = 1, START, STATE, SHOVE, GIVE, READY, PING, PONG, BYE }
+enum Msg { HELLO = 1, START, STATE, SHOVE, GIVE, READY, PING, PONG, BYE, MISSILE, BOOM }
 enum Phase { OFF, CHOOSE, WIFI, ONLINE, CODE, TYPE, MEET, RACE }
 
 static var lan_targets: Array[String] = [] # tests stay off the real network
@@ -74,6 +75,8 @@ var _touch_cd := 0.0
 var _shoved_cd := 0.0
 var _my_shove_age := 99.0
 var _final_music := false
+var incoming := {} # a missile on its way to me: when it lands (t), and where it is (x, y)
+var outgoing := {} # mine, only to look at
 
 func _init(main: Node) -> void:
 	m = main
@@ -227,6 +230,7 @@ func poll(delta: float) -> void:
 	if link.is_host and _hello_seen and my_ready and rival_ready and (phase == Phase.RACE or _meet >= MEET_TIME):
 		_send_start()
 	if versus:
+		_fly_missiles(delta)
 		_send_timer -= delta
 		if _send_timer <= 0.0:
 			_send_timer = SEND_EVERY
@@ -245,6 +249,8 @@ func _lost(why: String) -> void:
 		if m.state != m.State.WIN:
 			_banner("FRIEND LEFT", "KEEP GOING")
 		rival = {}
+		incoming = {}
+		outgoing = {}
 		parked.clear()
 		_judge()
 	else:
@@ -287,6 +293,8 @@ func begin(race_seed: int, delay: float, last_one := false) -> void:
 	_shoved_cd = 0.0
 	_my_shove_age = 99.0
 	_final_music = false
+	incoming = {}
+	outgoing = {}
 	_next_car = (_next_car | 1) + (1 if link.is_host else 2) # host even, guest odd
 	_build_track(race_seed)
 	m.player_x = m._lane_center(1 if link.is_host else 2)
@@ -314,6 +322,10 @@ func _build_track(race_seed: int) -> void:
 	while share * GameData.STAGE_COAST_DISTANCE < length and share < (1.2 if knockout else 0.9): # nothing mends you after 9 km
 		track.append({"at": share * GameData.STAGE_COAST_DISTANCE, "kind": "view" if r.randf() < 0.5 else "repair", "x": m._lane_center(r.randi_range(0, 3)), "seed": 0.0})
 		share += 0.16
+	at = r.randf_range(650.0, 900.0)
+	while at < length - 500.0:
+		track.append({"at": at, "kind": "weapon", "x": m._lane_center(r.randi_range(0, 3)), "seed": 0.0})
+		at += r.randf_range(950.0, 1350.0)
 	track.sort_custom(func(a, b): return a["at"] < b["at"])
 
 # A knockout gets harder the further you are: 0 at the start, 1 after 9 km.
@@ -527,6 +539,104 @@ func _got_shoved(dir: float, power: int) -> void:
 	m.sfx.play_shunt()
 	m._take_damage(0.5 if power == 1 else 1.0)
 
+# ─── THE MISSILE ──────────────────────────────────────────────────────────────
+# It always goes for number 1, so only the one behind can carry it. In front, the crate holds nitro.
+
+func behind() -> bool:
+	return racing() and not rival.is_empty() and float(rival["finish"]) <= 0.0 and rival_at() - float(m.distance) > 4.0
+
+func open_crate() -> void:
+	if behind():
+		m.robots.take("missile")
+		m.robots.ammo = 1
+	else:
+		m.boost = minf(100.0, m.boost + 50.0)
+		m._add_popup(m.player_x, m.player_y - 60.0, "NITRO", Color("#ffc94d"), false)
+
+func can_fire() -> bool:
+	return behind() and outgoing.is_empty() and not bool(rival["wrecked"])
+
+func launch() -> void:
+	var lands := clock + clampf((rival_at() - float(m.distance)) / 90.0, 1.3, 2.6)
+	var b := _msg(Msg.MISSILE)
+	b.put_float(lands)
+	link.send(b.data_array)
+	outgoing = {"from": clock, "t": lands, "x": float(m.player_x), "y": float(m.player_y) - 44.0}
+	m.sfx.play("missile")
+
+func _got_missile(lands: float) -> void:
+	if not incoming.is_empty() or m.state != m.State.PLAYING:
+		_boom(false)
+		return
+	incoming = {"t": clampf(lands, clock + 1.0, clock + 3.0), "x": float(m.player_x), "y": m._world_bounds().end.y + 60.0}
+	m.sfx.play_horn()
+	Input.vibrate_handheld(60)
+
+func _boom(hit: bool) -> void:
+	var b := _msg(Msg.BOOM)
+	b.put_u8(1 if hit else 0)
+	link.send(b.data_array)
+
+func _fly_missiles(delta: float) -> void:
+	if not outgoing.is_empty():
+		var whole := maxf(0.1, float(outgoing["t"]) - float(outgoing["from"]))
+		var p := clampf((clock - float(outgoing["from"])) / whole, 0.0, 1.0)
+		var up := float(m.player_y) - 44.0
+		var goal: float = m._world_bounds().position.y - 80.0
+		if not rival.is_empty():
+			goal = maxf(goal, float(rival["sy"]) + 30.0)
+			outgoing["x"] = lerpf(float(outgoing["x"]), float(rival["sx"]), minf(1.0, 4.0 * delta))
+		outgoing["y"] = lerpf(up, goal, p)
+		if clock > float(outgoing["t"]) + 1.5: # no answer
+			outgoing = {}
+	if incoming.is_empty():
+		return
+	var left := float(incoming["t"]) - clock
+	if left > LOCK: # it follows you, then it can no longer turn
+		incoming["x"] = lerpf(float(incoming["x"]), float(m.player_x), minf(1.0, 9.0 * delta))
+	incoming["y"] = lerpf(float(m.player_y) + 10.0, m._world_bounds().end.y + 60.0, clampf(left / 0.9, 0.0, 1.0))
+	if left > 0.0:
+		return
+	var hit: bool = m.state == m.State.PLAYING and m.invuln_timer <= 0.0 and absf(float(m.player_x) - float(incoming["x"])) < 34.0
+	m._emit_sparks(float(incoming["x"]), float(m.player_y), 22, Color("#ff6b4a"))
+	m._emit_smoke(float(incoming["x"]), float(m.player_y), 5, 13.0)
+	m.sfx.play_crash()
+	if hit:
+		m.speed = maxf(90.0, float(m.speed) * 0.5)
+		m.shake = maxf(m.shake, 10.0)
+		m._take_damage(1.0)
+	else:
+		m._add_popup(m.player_x, m.player_y - 60.0, "DODGED!", Color("#86efac"), false)
+		m.boost = minf(100.0, m.boost + 20.0)
+	incoming = {}
+	_boom(hit)
+
+func _got_boom(hit: bool) -> void:
+	if outgoing.is_empty():
+		return
+	if hit and not rival.is_empty():
+		m._emit_sparks(float(rival["sx"]), float(rival["sy"]), 22, Color("#ff6b4a"))
+		m._emit_smoke(float(rival["sx"]), float(rival["sy"]), 5, 13.0)
+		_my_shove_age = 0.0
+		m.score += 500
+	outgoing = {}
+	_banner("HIT!" if hit else "MISSED", "+500" if hit else "")
+
+func draw_missiles() -> void:
+	for one: Dictionary in [incoming, outgoing]:
+		if one.is_empty():
+			continue
+		var at := Vector2(float(one["x"]), float(one["y"]))
+		m._on_bend(at.y)
+		m.draw_circle(at + Vector2(0.0, 17.0), 6.0, Color("#ffc94d"))
+		m.robots._draw_missile(at, 0.0, 1.0)
+	m._off_bend()
+
+func draw_warning() -> void:
+	if incoming.is_empty() or sin(m.wave_time * 24.0) < -0.3:
+		return
+	m._say(Vector2(60.0, m._vp().y * 0.5 + 70.0), "MISSILE! SWERVE!", HORIZONTAL_ALIGNMENT_CENTER, 420.0, 26, Color("#ff6b4a"), true)
+
 func drafting() -> bool:
 	if rival.is_empty() or bool(rival["wrecked"]):
 		return false
@@ -699,6 +809,12 @@ func _receive(bytes: PackedByteArray) -> void:
 		var c := _get_car(b)
 		if not c.is_empty():
 			_got_given(c)
+	elif kind == Msg.MISSILE and size == 5 and versus:
+		var lands := b.get_float()
+		if _sane(lands, 0.0, 100000.0) and racing():
+			_got_missile(lands)
+	elif kind == Msg.BOOM and size == 2 and versus:
+		_got_boom(b.get_u8() == 1)
 	elif kind == Msg.READY and size == 1:
 		rival_ready = true
 	elif kind == Msg.PING and size == 5:
