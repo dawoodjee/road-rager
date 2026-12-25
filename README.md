@@ -14,3 +14,5 @@ Made with Godot 4.8. Everything you see and hear is drawn and generated in code.
 Where it is going: [ROADMAP.md](ROADMAP.md). How it plays: [DESIGN.md](DESIGN.md).
 
 Early version. It has been tested mostly by automatic players, so expect rough edges.
+
+The bends of the African roads are worked out from road shapes in OpenStreetMap, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).

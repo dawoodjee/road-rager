@@ -7,6 +7,7 @@ extends Node2D
 # `_ox()` is the gap to the left of that column. Only the draw transforms and touch input use it.
 
 const GameData := preload("res://scripts/game_data.gd")
+const RealBends := preload("res://scripts/real_bends.gd")
 const SaveManager := preload("res://scripts/save_manager.gd")
 const SoundFX := preload("res://scripts/sound_fx.gd")
 const Soak = preload("res://scripts/soak.gd")
@@ -342,8 +343,12 @@ var bend_turn := 0.0
 func bend_at(y: float) -> float:
 	if state == State.TITLE or state == State.LOBBY or state == State.MAP:
 		return 0.0
-	var b: Array = _road()["bends"]
-	var ease_in := smoothstep(0.0, 260.0, distance - (stage_len - GameData.LEG if duel.knockout else 0.0)) * smoothstep(0.0, 260.0, stage_len - distance)
+	var from := stage_len - GameData.LEG if duel.knockout else 0.0
+	var ease_in := smoothstep(0.0, 260.0, distance - from) * smoothstep(0.0, 260.0, stage_len - distance)
+	var road := _road()
+	if road.has("at"): # a real place bends like the real road
+		return ease_in * RealBends.sway(str(road["look"]), distance + roll_dist - from + (player_y - y) / PX_PER_M)
+	var b: Array = road["bends"]
 	var wy := y - coast_phase
 	return ease_in * (float(b[0]) * sin(wy * TAU / float(b[1])) + float(b[2]) * sin(wy * TAU / float(b[3]) + 1.0))
 
@@ -3980,6 +3985,7 @@ func _draw_map() -> void:
 	_draw_button("endless", Rect2(222.0, cy + 318.0, 262.0, 70.0), "ENDLESS", CORAL, CREAM, INK, 30)
 	if int(save.data["best_endless_m"]) > 0:
 		_say(Vector2(222.0, cy + 414.0), "BEST %.1f KM" % (float(save.data["best_endless_m"]) / 1000.0), HORIZONTAL_ALIGNMENT_CENTER, 262.0, 15, SUN, true)
+	_say(Vector2(0.0, _vp().y - 28.0), "ROADS FROM OPENSTREETMAP", HORIZONTAL_ALIGNMENT_CENTER, W, 14, Color(CREAM, 0.7), true)
 
 # ─── SOUND PANEL ──────────────────────────────────────────────────────────────
 

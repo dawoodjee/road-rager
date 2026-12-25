@@ -425,6 +425,12 @@ func test_rules() -> void:
 			steepest = maxf(steepest, absf(m.bend_at(y) - m.bend_at(y - 20.0)) / 20.0)
 		ok(widest > 8.0 and widest < 46.0 and steepest < 0.22, "level %d bends slowly and stays on the screen (%.0f, %.2f)" % [lv + 1, widest, steepest])
 	ok(shapes.size() == 12, "every stage has its own bends")
+	var real: GDScript = m.RealBends
+	for lv in GD.LEVELS:
+		if lv.has("at"):
+			var row: Array = real.ROADS.get(lv["look"], [])
+			ok(float(row.size() - 1) * real.STEP >= float(lv["length"]), "%s follows its real road to the end" % lv["place"])
+	ok(real.sway("PEAK", NAN) == 0.0 and real.sway("nowhere", 50.0) == 0.0 and absf(real.sway("PEAK", 1e9)) < 40.0 and absf(real.sway("PEAK", -900.0)) < 40.0, "odd places on the road are harmless")
 	m._spawn_stage_boss()
 	m.boss["active"] = true
 	m.boss["hp"] = m.boss["max_hp"]
