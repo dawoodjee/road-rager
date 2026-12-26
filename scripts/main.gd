@@ -19,6 +19,7 @@ const Updates := preload("res://scripts/updates.gd")
 const Robots := preload("res://scripts/robots.gd")
 const Guests := preload("res://scripts/guests.gd")
 const Scenes := preload("res://scripts/scenes.gd")
+const Sprint := preload("res://scripts/sprint.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 
 const W := 540.0
@@ -62,6 +63,7 @@ var scenery # what stands beside the road, see scenery.gd
 var verge_cd := 0.0 # since the last thing you drove into beside the road
 var _was_off := false
 var guests # rare visitors, see guests.gd
+var sprint # a rival who wants to race, see sprint.gd
 var scenes # Jr's story, see scenes.gd
 var robots # robots, weapons and traps, see robots.gd
 
@@ -220,6 +222,7 @@ func _ready() -> void:
 	robots = Robots.new(self)
 	guests = Guests.new(self)
 	scenes = Scenes.new(self)
+	sprint = Sprint.new(self)
 	scenery = Scenery.new(self)
 	if soaking:
 		add_child(Soak.new(self))
@@ -477,6 +480,7 @@ func _next_leg() -> void:
 	score += 500 * leg
 	robots.plan_ahead()
 	guests.plan_ahead()
+	sprint.plan_ahead()
 	_enter_road()
 
 # A road with "lands" passes through several of them.
@@ -590,6 +594,7 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	next_service_dist = rng.randf_range(700.0, 1100.0)
 	robots.start()
 	guests.start()
+	sprint.start()
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
@@ -605,7 +610,7 @@ func _toggle_sound() -> void:
 	save.save_data()
 
 func _try_activate_boost() -> void:
-	if state == State.PLAYING and not boosting and boost >= 25.0:
+	if state == State.PLAYING and not boosting and boost >= 25.0 and not sprint.holding():
 		boosting = true
 		if audience != null:
 			audience.nitros += 1
@@ -731,6 +736,7 @@ func _go_home() -> void:
 	duel.leave()
 	_close_sound()
 	state = State.TITLE
+	sprint.phase = ""
 	endless = false
 	_show_title_look()
 	_seed_roadside()
@@ -1254,6 +1260,7 @@ func _step(delta: float) -> void:
 	_update_entities(delta, px_per_sec)
 	robots.step(delta, px_per_sec * delta)
 	guests.step(delta, px_per_sec * delta)
+	sprint.step(delta, px_per_sec * delta)
 	if duel.versus:
 		duel.step(delta)
 	_update_boss(delta)
@@ -1376,6 +1383,7 @@ func _process_dying(delta: float) -> void:
 			item["y"] = float(item["y"]) + px_per_sec * dt
 	robots.coast(dt, px_per_sec * dt)
 	guests.coast(dt, px_per_sec * dt)
+	sprint.coast(dt, px_per_sec * dt)
 	_update_fx(delta, px_per_sec)
 
 	if duel.versus:
@@ -1445,6 +1453,7 @@ func _roll_over_line(delta: float) -> void:
 			item["y"] = float(item["y"]) + px * delta
 	robots.coast(delta, px * delta)
 	guests.coast(delta, px * delta)
+	sprint.coast(delta, px * delta)
 	if fx_rng.randf() < 0.5:
 		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
 		_emit_sparks(fx_rng.randf_range(ROAD_LEFT, ROAD_RIGHT), player_y - fx_rng.randf_range(60.0, 330.0), 4, cols[fx_rng.randi_range(0, 3)])
@@ -2728,6 +2737,7 @@ func _draw() -> void:
 	_off_bend()
 	var racing := state != State.TITLE and state != State.LOBBY and state != State.MAP
 	if racing:
+		sprint.draw()
 		_draw_player()
 		_off_bend()
 		robots.draw_air()
@@ -2755,6 +2765,7 @@ func _draw() -> void:
 		if state == State.PLAYING:
 			robots.draw_button()
 			duel.draw_warning()
+			sprint.draw_lights()
 	_draw_story()
 	_draw_takedown_banner()
 	_draw_first_race_hint()

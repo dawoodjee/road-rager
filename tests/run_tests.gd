@@ -45,6 +45,7 @@ func _initialize() -> void:
 		"guests": test_guests()
 		"goals": test_goals()
 		"scenes": test_scenes()
+		"sprint": test_sprint()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2265,3 +2266,109 @@ func test_scenes() -> void:
 			m._pick_level(lv)
 			ok(not m.scenes.due(lv), "it plays once")
 			done(m)
+
+# A rival at the lights: fair, never in the way, and gone when it should be.
+func test_sprint() -> void:
+	var came := 0
+	for i in 150:
+		var m := game(i)
+		m.level_rules = GD.LEVELS[1]
+		m.level = 1
+		m.sprint.start()
+		came += 1 if m.sprint.at_share < 1.0 else 0
+		m.level_rules = GD.LEVELS[2]
+		m.sprint.start()
+		ok(m.sprint.at_share > 1.0, "never where there is a time to beat") if m.sprint.at_share < 1.0 else null
+		done(m)
+	ok(came > 40 and came < 95, "a rival on some roads only (%d of 150)" % came)
+
+	for car: String in ["volt_hatch", "pony_gt"]:
+		var wins := {"idle": 0, "full": 0, "nitro": 0}
+		for way: String in ["idle", "full", "nitro", "brake", "ram"]:
+			for run in 20 if way != "brake" else 3:
+				var m := game(run, car)
+				m.level_rules = GD.LEVELS[1]
+				steps(m, 2.0)
+				m.traffic.clear()
+				m.hazards.clear()
+				m.robots.plan.clear()
+				m.guests.next = ""
+				m.sprint.dice.seed = run * 7
+				m.sprint.at_share = 0.0
+				m.hearts = 5.0
+				var r := RandomNumberGenerator.new()
+				r.seed = run
+				var phases := {}
+				var overlap := false
+				var hearts: float = m.hearts
+				for i in 60 * 22:
+					m.energy = 90.0
+					m.invuln_timer = 0.0
+					m.pointer_down = true
+					m.drag_throttle = 0.3 if way == "idle" else 1.0
+					if way == "brake" and m.sprint.phase == "lights":
+						m.drag_throttle = -1.0
+					if way == "ram" and i % 25 == 0:
+						m.player_vx = r.randf_range(-420.0, 420.0)
+					if way == "nitro":
+						m.boost = maxf(m.boost, 60.0) if m.sprint.phase == "lights" else m.boost
+						if m.sprint.phase == "lights":
+							m._try_activate_boost()
+							ok(not m.boosting, "no nitro before the lights go out") if m.boosting else null
+						elif m.sprint.phase == "sprint" and m.sprint.t > 0.6:
+							m._try_activate_boost()
+					elif way != "ram":
+						m.boost = 0.0
+						m.boosting = false
+					m._process(DT)
+					phases[m.sprint.phase] = true
+					if m.sprint.phase in ["pull", "lights", "sprint", "gone"]:
+						overlap = overlap or (absf(m.sprint.x - m.player_x) < 38.0 and absf(m.sprint.y - m.player_y) < 66.0)
+						overlap = overlap or m.sprint.x < m.ROAD_LEFT or m.sprint.x > m.ROAD_RIGHT
+					if phases.has("gone") and m.sprint.phase == "":
+						break
+				ok(not overlap, "%s %s %d: the cars never overlap" % [car, way, run])
+				ok(phases.has("lights") and m.sprint.phase == "", "%s %s %d: it comes and it goes" % [car, way, run])
+				ok(phases.has("sprint") == (way != "brake"), "%s %s %d: braking says no" % [car, way, run])
+				ok(m.repairs == 0, "nothing to repair")
+				if way == "full":
+					ok(m.hearts >= hearts, "racing does no harm")
+				if wins.has(way):
+					wins[way] += m.sprint.wins
+				if m.sprint.wins > 0 and way == "full":
+					ok(m.boost > 0.0 or m.sprint.wins == 1, "the winner gets nitro")
+				done(m)
+		print("BOT sprint %s: idle %d/20, full throttle %d/20, with nitro %d/20" % [car, wins["idle"], wins["full"], wins["nitro"]])
+		ok(wins["idle"] <= 5 and wins["full"] >= 9 and wins["full"] <= 17 and wins["nitro"] >= 18, "%s: driving well decides it" % car)
+	# Cut short in every way
+	for cut: String in ["die", "boss", "numbers", "pause", "home"]:
+		for ph: String in ["pull", "lights", "sprint"]:
+			var m := game(3)
+			steps(m, 2.0)
+			m.traffic.clear()
+			m.sprint.at_share = 0.0
+			var n := 0
+			while m.sprint.phase != ph and n < 1500:
+				m.traffic.clear()
+				m.robots.plan.clear()
+				m._process(DT)
+				n += 1
+			ok(m.sprint.phase == ph, "reaches " + ph)
+			match cut:
+				"die": m._begin_dying(true, "OUT")
+				"boss": m.distance = m.stage_len * 0.79
+				"numbers": m.sprint.v = NAN
+				"pause":
+					m._pause()
+					steps(m, 1.0)
+					m._resume()
+				"home": m._go_home()
+			steps(m, 25.0)
+			m.queue_redraw()
+			ok(m.sprint.phase == "" and m.repairs == 0 and is_finite(m.sprint.y + m.speed), "%s during %s" % [cut, ph])
+			done(m)
+	var g := duelists(FakeLink.pair(4, 0.0, 0.0, 0.0))
+	both(g, 4.0, false)
+	ok(g[0].sprint.at_share > 1.0 and g[1].sprint.at_share > 1.0, "no rival with a friend")
+	for one in g:
+		done(one)
