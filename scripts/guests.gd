@@ -8,6 +8,7 @@ extends RefCounted
 #
 # They roll their own dice, so they never change which cars and hazards a race has. Solo races only.
 
+const Legends := preload("res://scripts/legends.gd") # the heroes and villains
 const INK := Color("#1a2340")
 const CREAM := Color("#fff3d6")
 const CORAL := Color("#ff6b4a")
@@ -15,10 +16,11 @@ const SUN := Color("#ffc94d")
 const FOAM := Color("#e9fdf8")
 const NAMES := {"nyami": ["NYAMI NYAMI", "THE RIVER HELPS YOU"], "bird": ["LIGHTNING BIRD", "LOOK UP"], "time": ["TIME TRAVELLER", "WRONG CENTURY"]}
 const STAY := {"nyami": 5.0, "bird": 5.2, "time": 2.6}
-const ODDS := 0.35 # on each road
+const ODDS := 0.55 # on each road
 
 var m # the game
 var dice := RandomNumberGenerator.new()
+var legends
 var who := "" # who is here now
 var next := "" # who comes on this road
 var at_share := 0.0
@@ -33,6 +35,7 @@ var trail: Array = [] # burning tyre tracks: {x, y, life}
 
 func _init(game) -> void:
 	m = game
+	legends = Legends.new(game, dice)
 
 func start() -> void:
 	dice.seed = hash(m.rng.seed) + 19
@@ -42,6 +45,7 @@ func start() -> void:
 func clear() -> void:
 	who = ""
 	next = ""
+	legends.clear()
 	bolt_time = 0.0
 	trail.clear()
 
@@ -49,7 +53,7 @@ func plan_ahead() -> void:
 	next = ""
 	if m.duel.versus or (not m.endless and m.level < 4) or dice.randf() > ODDS:
 		return
-	next = str(["nyami", "bird", "time"][dice.randi_range(0, 2)])
+	next = str(["nyami", "bird", "time", "pothole", "gravity", "spider", "toko"][dice.randi_range(0, 6)])
 	at_share = dice.randf_range(0.25, 0.6)
 
 func arrive(id: String) -> void:
@@ -62,8 +66,11 @@ func arrive(id: String) -> void:
 		x = m._lane_center(_free_lane())
 		y = m.player_y - 330.0
 		m._emit_sparks(x, y, 18, CREAM)
-	m.takedown_banner_text = NAMES[id][0]
-	m.takedown_banner_sub = NAMES[id][1]
+	if Legends.NAMES.has(id):
+		legends.arrive(id)
+	var words: Array = Legends.NAMES.get(id, NAMES.get(id, ["", ""]))
+	m.takedown_banner_text = words[0]
+	m.takedown_banner_sub = words[1]
 	m.takedown_banner_timer = 1.8
 	m.sfx.play_long_view()
 
@@ -93,7 +100,10 @@ func step(delta: float, dy: float) -> void:
 		"nyami": _nyami(delta)
 		"bird": _bird()
 		"time": _time(delta)
-	if t >= float(STAY[who]):
+		_:
+			if legends.step(who, t, delta):
+				t = 99.0
+	if t >= float(Legends.STAY.get(who, STAY.get(who, 0.0))):
 		who = ""
 
 func coast(delta: float, dy: float) -> void:
@@ -101,6 +111,7 @@ func coast(delta: float, dy: float) -> void:
 	who = ""
 
 func _fade(delta: float, dy: float) -> void:
+	legends.scroll(delta, dy)
 	bolt_time = maxf(0.0, bolt_time - delta)
 	for i in range(trail.size() - 1, -1, -1):
 		trail[i]["y"] = float(trail[i]["y"]) + dy
@@ -159,7 +170,8 @@ func _time(delta: float) -> void:
 
 # Strange numbers never stay.
 func mend() -> void:
-	if not is_finite(t + x + y + wave_y + bolt_time + at_share) or (who != "" and not NAMES.has(who)):
+	legends.mend()
+	if not is_finite(t + x + y + wave_y + bolt_time + at_share) or (who != "" and not NAMES.has(who) and not Legends.NAMES.has(who)):
 		clear()
 		t = 0.0
 		x = 0.0
@@ -170,6 +182,7 @@ func mend() -> void:
 # ─── DRAWING ──────────────────────────────────────────────────────────────────
 
 func draw_ground() -> void:
+	legends.draw_ground()
 	for one: Dictionary in trail:
 		m._on_bend(float(one["y"]))
 		var life := clampf(float(one["life"]), 0.0, 1.0)
@@ -229,6 +242,7 @@ func _draw_nyami() -> void:
 		m.draw_circle(h + Vector2(8.5 * side, -6.0) * up, 2.0 * up, INK)
 
 func draw_air() -> void:
+	legends.draw_air(who, t)
 	if who == "bird":
 		m._on_bend(y)
 		_draw_bird()

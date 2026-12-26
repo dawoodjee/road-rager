@@ -47,6 +47,7 @@ func _initialize() -> void:
 		"scenes": test_scenes()
 		"sprint": test_sprint()
 		"folk": test_folk()
+		"legends": test_legends()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2117,8 +2118,8 @@ func test_guests() -> void:
 			came += 1
 			seen[m.guests.next] = true
 		done(m)
-	ok(came > 40 and came < 100, "a visitor on some roads only (%d of 200)" % came)
-	ok(seen.size() == 3, "all three turn up")
+	ok(came > 80 and came < 140, "a visitor on some roads only (%d of 200)" % came)
+	ok(seen.size() == 7, "all seven turn up")
 	for id: String in ["nyami", "bird", "time"]:
 		var m := game(7)
 		m.level = 5
@@ -2459,3 +2460,98 @@ func test_folk() -> void:
 	ok(g[0].folk.folk.is_empty() and g[1].folk.folk.is_empty(), "nobody crosses in a race with a friend")
 	for one in g:
 		done(one)
+
+# Heroes help, villains can be beaten, nobody costs you life.
+func test_legends() -> void:
+	for car: String in ["volt_hatch", "pony_gt"]:
+		for id: String in ["pothole", "gravity", "spider", "toko"]:
+			for way: String in ["idle", "good", "wild"]:
+				var beat := 0
+				var stuck := 0
+				var least := 999.0
+				for run in 8:
+					var m := game(run, car)
+					m.level = 5
+					steps(m, 3.0)
+					m.traffic.clear()
+					m.hazards.clear()
+					m.pickups.clear()
+					m.hearts = 5.0
+					m.guests.arrive(id)
+					var r := RandomNumberGenerator.new()
+					r.seed = run
+					var hit_hole := false
+					var filled := 0
+					var lifted := 0
+					var most := 0
+					for i in 60 * 11:
+						m.energy = 90.0
+						m.pickup_timer = 99.0
+						m.rear_spawn_timer = 99.0
+						m.next_service_dist = 1e6
+						m.robots.plan.clear()
+						m.folk.folk.clear()
+						m.sprint.at_share = 2.0
+						if id != "gravity" or way != "idle":
+							m.spawn_timer = 99.0
+						if id != "pothole":
+							m.hazard_timer = 99.0
+						match way:
+							"good":
+								if id == "toko" and m.guests.t > 0.9:
+									m.player_vx = 260.0 if int(m.guests.t * 3.0) % 2 else -260.0
+									if m.player_x < 150.0 or m.player_x > 390.0:
+										m.player_vx = 60.0 * signf(270.0 - m.player_x)
+								elif id == "spider" and m.guests.t > 5.2:
+									m.player_vx = clampf((m.guests.legends.x - m.player_x) * 6.0, -300.0, 300.0)
+							"wild":
+								if i % 20 == 0:
+									m.player_vx = r.randf_range(-420.0, 420.0)
+								if r.randf() < 0.02:
+									m._try_activate_boost()
+						if way == "good" and id != "gravity":
+							m.traffic.clear()
+						m._process(DT)
+						least = minf(least, m.speed)
+						hit_hole = hit_hole or m.flat_tire_timer > 0.0
+						filled = maxi(filled, m.guests.legends.patches.size())
+						lifted = maxi(lifted, m.guests.legends.floating.size())
+						most = maxi(most, m.guests.legends.webs.size() + m.guests.legends.patches.size() + m.guests.legends.floating.size())
+						stuck += 1 if m.guests.legends.sticky > 0.0 else 0
+						if i % 60 == 0:
+							m.queue_redraw()
+					beat += m.guests.legends.beaten
+					ok(m.guests.who == "" and m.repairs == 0, "%s %s %d: comes and goes" % [id, way, run])
+					ok(most < 20 and is_finite(m.player_x + m.speed), "%s %s: nothing piles up" % [id, way])
+					ok(way == "wild" or (id == "gravity" and way == "idle") or m.hearts >= 5.0, "%s %s %d: costs no life (%.2f)" % [id, way, run, m.hearts])
+					ok(m.state == m.State.PLAYING or way == "wild", "%s %s: the race goes on" % [id, way])
+					if id == "pothole" and way != "wild":
+						ok(filled > 0 and not hit_hole, "%d: holes are filled before you reach them" % run)
+					if id == "gravity" and way == "idle":
+						ok(lifted > 0, "%d: cars go up" % run)
+					done(m)
+				if id in ["spider", "toko"]:
+					print("BOT %s %s %s: beaten %d/8, stuck %.1f s a visit" % [id, car, way, beat, float(stuck) / 480.0])
+					ok(way != "good" or beat == 8, "%s can be beaten" % id)
+					ok(way != "idle" or beat == 0, "%s is not beaten by doing nothing" % id)
+	# A race that stops in the middle of it
+	for id: String in ["pothole", "gravity", "spider", "toko"]:
+		for cut: String in ["die", "home", "pause", "numbers", "boss"]:
+			var m := game(4)
+			m.level = 5
+			steps(m, 3.0)
+			m.guests.arrive(id)
+			steps(m, 2.0)
+			match cut:
+				"die": m._begin_dying(true, "OUT")
+				"home": m._go_home()
+				"pause":
+					m._pause()
+					steps(m, 1.0)
+					m._resume()
+				"numbers": m.guests.legends.x = NAN
+				"boss": m.distance = m.stage_len * 0.81
+			steps(m, 12.0)
+			m.queue_redraw()
+			ok(m.repairs == 0 and is_finite(m.guests.legends.x + m.player_x), "%s survives %s" % [id, cut])
+			done(m)
