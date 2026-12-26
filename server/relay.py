@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Road Rager relay: pairs two games by a 4-letter code and passes their packets along.
+"""Road Rager relay: pairs two games and passes their packets along.
+
+What a game says first:
+  NEW        a room for a friend, answered with CODE and 4 letters
+  JOIN CODE  into that room
+  LOOK 5     only watch how many are looking (5 is the version of the game's packets)
+  ANY 5      race the next person who says the same. Also allowed after LOOK.
+Whoever looks or waits hears COUNT looking racing, and says HERE now and then to show that they are still there.
 
 Plain Python 3.9+, nothing to install.    python3 relay.py --port 47620
 It keeps nothing on disk, logs no addresses, and never looks inside a packet.
@@ -14,10 +21,15 @@ MAX_CONNECTIONS = 1200
 MAX_PER_SECOND = 150     # packets from one player
 WAIT_LIMIT = 600         # seconds a code stays open with nobody joining
 IDLE_LIMIT = 30          # seconds of silence before a player counts as gone
+FRIEND_LIMIT = 180       # the same for a room whose owner is still away sending the link
+HERE_LIMIT = 20          # the same for someone who looks for an opponent: nobody should be paired with a sleeping phone
 HELLO_LIMIT = 10         # seconds to finish connecting and say NEW or JOIN
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 rooms = {}
+seekers = {}             # game version -> players waiting for anyone, the longest waiting first
+watchers = set()         # everyone who hears the count
+racing = 0               # pairs
 connections = 0
 
 
@@ -30,6 +42,9 @@ class Player:
         self.r, self.w = reader, writer
         self.other = None
         self.window, self.count = 0.0, 0
+        self.friendly = False  # in a room with a code
+        self.spoke = False   # sent something since being paired
+        self.version = None  # waiting for anyone with this version
 
     async def handshake(self):
         head = await self.r.readuntil(b"\r\n\r\n")
@@ -81,7 +96,72 @@ class Player:
                 return op, data
 
 
+def pair(host, guest, roles=False):
+    global racing
+    host.other, guest.other = guest, host
+    racing += 1
+    for one, role in ((host, " HOST"), (guest, " GUEST")):
+        watchers.discard(one)
+        one.say("PEER" + (role if roles else ""))
+
+
+def stop_seeking(p):
+    if p.version is not None:
+        line = seekers.get(p.version, [])
+        if p in line:
+            line.remove(p)
+        if not line:
+            seekers.pop(p.version, None)
+        p.version = None
+
+
+def seek(p, version):
+    """Pairs p with whoever waits longest, or lets p wait."""
+    stop_seeking(p)
+    line = seekers.setdefault(version, [])
+    while line:
+        host = line.pop(0)
+        host.version = None
+        if not host.w.is_closing():
+            if not line:
+                seekers.pop(version, None)
+            pair(host, p, True)
+            return
+    line.append(p)
+    p.version = version
+
+
+def patience(p):
+    if p in watchers:
+        return HERE_LIMIT
+    return FRIEND_LIMIT if p.friendly and not p.spoke else IDLE_LIMIT
+
+
+def version_of(words):
+    if len(words) != 2 or not words[1].isdigit() or len(words[1]) > 4:
+        raise Gone
+    return int(words[1])
+
+
+def count_text():
+    return "COUNT %d %d" % (sum(len(line) for line in seekers.values()), racing * 2)
+
+
+async def tell_counts():
+    """Once a second at most, and only when something changed."""
+    last = ""
+    while True:
+        await asyncio.sleep(1.0)
+        now = count_text()
+        if now != last:
+            last = now
+            for p in list(watchers):
+                if p.w.transport.get_write_buffer_size() < 4096:
+                    p.say(now)
+
+
 async def play(p):
+    global racing
     code = None
     try:
         await asyncio.wait_for(p.handshake(), HELLO_LIMIT)
@@ -100,9 +180,14 @@ async def play(p):
             p.say("CODE " + code)
         elif words[0] == "JOIN" and len(words) == 2 and words[1] in rooms:
             host = rooms.pop(words[1])
-            p.other, host.other = host, p
-            host.say("PEER")
-            p.say("PEER")
+            host.friendly = p.friendly = True
+            pair(host, p)
+        elif words[0] in ("LOOK", "ANY"):
+            version = version_of(words)
+            watchers.add(p)
+            p.say(count_text())
+            if words[0] == "ANY":
+                seek(p, version)
         else:
             await asyncio.sleep(1.0)  # makes guessing codes slow
             p.say("NOROOM")
@@ -112,13 +197,19 @@ async def play(p):
         reading = asyncio.ensure_future(p.packet())
         try:
             while True:
-                done, _ = await asyncio.wait({reading}, timeout=IDLE_LIMIT)
+                done, _ = await asyncio.wait({reading}, timeout=patience(p))
                 if not done:
-                    if p.other is not None or time.monotonic() - started > WAIT_LIMIT:
+                    if p.other is not None or p in watchers or time.monotonic() - started > WAIT_LIMIT:
                         raise Gone
                     continue
                 op, data = reading.result()
+                if op == 1 and p in watchers and data.startswith(b"ANY "):
+                    if p.version is None:
+                        seek(p, version_of(data.decode("ascii", "replace").split()))
+                elif p in watchers and time.monotonic() - started > WAIT_LIMIT:
+                    raise Gone
                 if op == 2 and p.other is not None:
+                    p.spoke = True
                     if p.other.w.transport.get_write_buffer_size() < 65536:
                         p.other.frame(2, data)
                 reading = asyncio.ensure_future(p.packet())
@@ -129,7 +220,10 @@ async def play(p):
     finally:
         if code is not None and rooms.get(code) is p:
             del rooms[code]
+        stop_seeking(p)
+        watchers.discard(p)
         if p.other is not None:
+            racing -= 1
             p.other.say("GONE")
             p.other.other = None
             p.other = None
@@ -158,6 +252,7 @@ async def main():
     a = ap.parse_args()
     server = await asyncio.start_server(serve, a.host, a.port, limit=8192)
     print(f"relay on {a.host}:{a.port}", flush=True)
+    counting = asyncio.ensure_future(tell_counts())  # kept in a name, or Python may throw it away
     async with server:
         await server.serve_forever()
 

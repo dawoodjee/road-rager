@@ -34,6 +34,7 @@ const DEFAULTS := {
 	"medals": "", # one digit per level: 1 when its goal is met
 	"scenes": "", # story scenes already seen, one digit per level
 	"nitro_left": true,
+	"bow": false, # opened or gave a gift
 	"total_near_misses": 0,
 	"total_takedowns": 0,
 	"duels": 0,

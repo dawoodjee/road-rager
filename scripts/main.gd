@@ -22,6 +22,7 @@ const Scenes := preload("res://scripts/scenes.gd")
 const Sprint := preload("res://scripts/sprint.gd")
 const Folk := preload("res://scripts/folk.gd")
 const Herd := preload("res://scripts/herd.gd")
+const Gift := preload("res://scripts/gift.gd")
 const Eras := preload("res://scripts/eras.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 
@@ -68,6 +69,7 @@ var _was_off := false
 var guests # rare visitors, see guests.gd
 var folk # people beside and on the road, see folk.gd
 var herd # elephants, see herd.gd
+var gift: Gift
 var eras # time travel, see eras.gd
 var sprint # a rival who wants to race, see sprint.gd
 var scenes # Jr's story, see scenes.gd
@@ -233,6 +235,14 @@ func _ready() -> void:
 	herd = Herd.new(self)
 	eras = Eras.new(self)
 	scenery = Scenery.new(self)
+	gift = Gift.new(self)
+	Gift.Share.quiet = soaking
+	var from_link := Duel.code_in_address()
+	if from_link == "GIFT": # came out of a gift box
+		save.data["bow"] = true
+		save.save_data()
+	else:
+		duel.join_link(from_link)
 	if soaking:
 		add_child(Soak.new(self))
 	elif Audience.wanted():
@@ -517,6 +527,7 @@ func _enter_road() -> void:
 # `classic` is the plain 7.5 km road that two players race on.
 func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	_close_sound()
+	gift.close()
 	if audience != null:
 		audience.race_ended("quit") # started over from the pause menu
 	endless = forever and not classic
@@ -749,6 +760,7 @@ func _go_home() -> void:
 		audience.race_ended("quit")
 	duel.leave()
 	_close_sound()
+	gift.close()
 	state = State.TITLE
 	sprint.phase = ""
 	folk.folk.clear()
@@ -777,6 +789,8 @@ func _notification(what: int) -> void:
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			if sound_panel:
 				_close_sound()
+			elif gift != null and gift.open:
+				gift.close()
 			elif _accepts_thumb():
 				_pause()
 			elif state == State.TITLE:
@@ -794,6 +808,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if sound_panel:
 		_sound_input(event)
+		return
+	if gift.open:
+		gift.input(event)
 		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
@@ -946,7 +963,9 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 				"leave": # up to the page about the game
 					JavaScriptBridge.eval("window.location.assign(new URL('..', document.baseURI).href)")
 				_:
-					if str(id).begins_with("lvl_"):
+					if gift.tap(str(id)):
+						pass
+					elif str(id).begins_with("lvl_"):
 						_pick_level(str(id).substr(4).to_int())
 						_start_run()
 					else:
@@ -2840,6 +2859,8 @@ func _draw() -> void:
 		_draw_result_overlay()
 	if sound_panel:
 		_draw_sound_panel()
+	elif gift.open:
+		gift.draw_panel()
 
 func _draw_environment(pal: Dictionary) -> void:
 	var wb := _world_bounds()
@@ -3472,6 +3493,8 @@ func _draw_player() -> void:
 		p_body = p_body.darkened(0.45)
 	var p_shape := str(car.get("shape", "cyber" if is_ev else "muscle"))
 	_draw_car_shape(player_x, player_y, PLAYER_W, PLAYER_H, p_body, car["accent_color"], rot, true, is_ev, p_shape, false, _is_dark() or boosting, braking_visual, boosting)
+	if not (state == State.DYING and dying_is_wreck):
+		gift.draw_bow(player_x, player_y, rot, 0.9)
 
 	if state == State.DYING and not dying_is_wreck and sin(wave_time * 16.0) > 0.0:
 		draw_circle(Vector2(player_x - 15.0, player_y - 26.0), 3.5, Color("#f59e0b"))
@@ -4086,6 +4109,8 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 		var x := rect.get_center().x
 		var big := 1.32 if on else 1.0
 		_draw_car_shape(x, cy - 118.0 + (sin(wave_time * 5.0) * 1.5 if on else 0.0), 42.0 * big, 76.0 * big, car["body_color"], car["accent_color"], 0.0, true, ev, "cyber" if ev else "muscle", true, on)
+		if on:
+			gift.draw_bow(x, cy - 118.0 + sin(wave_time * 5.0) * 1.5, 0.0, big * 1.1)
 		if not on:
 			draw_rect(Rect2(x - 26.0, cy - 160.0, 58.0, 90.0), Color(_style()["road"], 0.5))
 		_say(Vector2(rect.position.x, cy - 34.0), "EV" if ev else "GAS", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 24 if on else 18, SUN if on else MIST, true)
@@ -4110,7 +4135,8 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 	_draw_button("start", Rect2(56.0, cy + 162.0, 292.0 if two_up else 428.0, 88.0), "RACE", CORAL, CREAM, INK, 44)
 	if two_up:
 		_draw_button("vs_open", Rect2(360.0, cy + 162.0, 124.0, 88.0), "2P", TEAL, CREAM, INK, 34)
-	_draw_sound_button(Rect2(236.0, cy + 274.0, 68.0, 60.0))
+	_draw_sound_button(Rect2(190.0, cy + 274.0, 68.0, 60.0))
+	gift.draw_button(Rect2(282.0, cy + 274.0, 68.0, 60.0))
 	_draw_version()
 	if updates != null and updates.newest != "": # one quiet line, no pop-up
 		var note := Rect2(130.0, cy + 350.0, 280.0, 48.0)

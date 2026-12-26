@@ -50,6 +50,44 @@ try:
     for size in [1, 125, 126, 400, 2048]:
         data = os.urandom(size); guest.sendall(frame(2, data))
         ok(read(host) == data, "passes %d bytes unchanged" % size)
+    # A friend's link: the owner may be away in the chat app when you arrive
+    away = dial(); away.sendall(frame(1, b"NEW")); room = read(away)[5:]
+    keen = dial(); keen.sendall(frame(1, b"JOIN " + room)); read(keen)
+    keen.sendall(frame(2, b"hi"))
+    ok(read(away) == b"PEER" and read(away) == b"hi", "what a friend says waits for you")
+    away.close(); keen.close(); time.sleep(0.3)
+    # Anyone: the count, two versions of the game, and people who vanish
+    def until(s, start): # skips the counts in between
+        for _ in range(12):
+            got = read(s)
+            if got is None or got.startswith(start): return got
+    look = dial(); look.sendall(frame(1, b"LOOK 5"))
+    ok(read(look) == b"COUNT 0 2", "a watcher hears the count")
+    one = dial(); one.sendall(frame(1, b"ANY 5"))
+    ok(until(look, b"COUNT 1") == b"COUNT 1 2", "and that someone is looking")
+    old = dial(); old.sendall(frame(1, b"ANY 4"))
+    ok(until(look, b"COUNT 2") == b"COUNT 2 2", "another version waits apart")
+    ghost = dial(); ghost.sendall(frame(1, b"ANY 7")); ghost.close()
+    late = dial(); late.sendall(frame(1, b"ANY 7"))
+    look.sendall(frame(1, b"ANY 5"))
+    ok(until(one, b"PEER") == b"PEER HOST" and until(look, b"PEER") == b"PEER GUEST", "a watcher can join in, and each knows who is host")
+    look.sendall(frame(2, b"hello"))
+    ok(until(one, b"hello") == b"hello", "their packets pass")
+    one.close()
+    ok(until(look, b"GONE") == b"GONE", "leaving is noticed")
+    late2 = dial(); late2.sendall(frame(1, b"ANY 7"))
+    ok(until(late, b"PEER") == b"PEER HOST" and until(late2, b"PEER") == b"PEER GUEST", "nobody is paired with someone who left")
+    for bad in [b"ANY", b"ANY x", b"ANY -1", b"ANY 99999", b"LOOK 5 5", b"ANY 5 5"]:
+        s = dial(); s.sendall(frame(1, bad)); ok(read(s) is None, "refuses " + bad.decode())
+    twice = dial(); twice.sendall(frame(1, b"ANY 9")); twice.sendall(frame(1, b"ANY 9")); time.sleep(1.3)
+    end = dial(); end.sendall(frame(1, b"ANY 9"))
+    ok(until(twice, b"PEER") == b"PEER HOST" and until(end, b"PEER") == b"PEER GUEST", "asking twice does not pair you with yourself")
+    pairs = []
+    for i in range(40):
+        s = dial(); s.sendall(frame(1, b"ANY 6")); pairs.append(s)
+    roles = [until(s, b"PEER") for s in pairs]
+    ok(roles.count(b"PEER HOST") == 20 and roles.count(b"PEER GUEST") == 20, "forty people make twenty races")
+    for s in pairs: s.close()
     host.sendall(frame(2, b"z" * 2049))
     ok(read(guest) == b"GONE", "an oversized packet ends that game only")
     flood = dial(); flood.sendall(frame(1, b"NEW")); read(flood)

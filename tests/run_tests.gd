@@ -50,6 +50,7 @@ func _initialize() -> void:
 		"legends": test_legends()
 		"trips": test_trips()
 		"eras": test_eras()
+		"gift": await test_gift()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -745,12 +746,16 @@ func test_layout() -> void:
 		# Two-player screens
 		OS.set_environment("RR_RELAY", "ws://127.0.0.1:9")
 		m.duel.open_lobby()
-		for ph in [m.duel.Phase.CHOOSE, m.duel.Phase.WIFI, m.duel.Phase.ONLINE, m.duel.Phase.CODE, m.duel.Phase.TYPE, m.duel.Phase.MEET]:
+		for ph in [m.duel.Phase.CHOOSE, m.duel.Phase.WIFI, m.duel.Phase.ONLINE, m.duel.Phase.CODE, m.duel.Phase.TYPE, m.duel.Phase.MEET, m.duel.Phase.SEEK]:
 			m.duel.link = null
 			if ph == m.duel.Phase.WIFI:
 				m.duel.link = m.duel.NetLan.new()
 				for k in 5:
 					m.duel.link.found[k + 1] = {"ip": "", "port": 1, "car": k % 2, "age": 0.0}
+			elif ph == m.duel.Phase.CODE:
+				m.duel.link = m.duel.NetRelay.new()
+				m.duel.link.is_host = true
+				m.duel.link.code = "BCDF"
 			m.duel.phase = ph
 			m.queue_redraw()
 			await process_frame
@@ -1239,7 +1244,7 @@ func test_wire() -> void:
 	ok(await wait_for(func(): return a.duel.link.code != "", 6.0, [a]), "relay: gives a code")
 	b.duel.open_lobby()
 	b.duel._open_online("BBBB" if a.duel.link.code != "BBBB" else "CCCC")
-	ok(await wait_for(func(): return b.duel.notice == "WRONG CODE", 6.0, g), "relay: wrong code is explained, got '%s'" % b.duel.notice)
+	ok(await wait_for(func(): return b.duel.notice == "NO SUCH RACE", 6.0, g), "relay: wrong code is explained, got '%s'" % b.duel.notice)
 	b.duel.tap("vs_type")
 	for ch in a.duel.link.code:
 		b.duel.tap("vs_key_" + ch)
@@ -1248,12 +1253,53 @@ func test_wire() -> void:
 	b._go_home()
 	ok(await wait_for(func(): return a.duel.link == null and a.duel.versus, 8.0, [a]), "relay: friend leaving is noticed")
 	a._go_home()
+	# A link: the friend arrives while you are still in the chat app, for longer than a silence is allowed
+	a.duel.open_lobby()
+	a.duel.tap("vs_new")
+	ok(await wait_for(func(): return a.duel.share_url() != "", 6.0, [a]), "link: there is one")
+	var link_url: String = a.duel.share_url()
+	var shape := RegEx.create_from_string("^https://[a-z.]+/games/rager/race#[BCDFGHJKLMNPQRSTVWXZ]{4}-(VOLT|PONY)-[1-9][0-9]$")
+	ok(shape.search(link_url) != null, "link: " + link_url)
+	for bad: String in ["", "ABCD", "BBB", "BBBBB", "'+1+'", "BB B"]:
+		ok(not b.duel.join_link(bad), "link: '%s' is no code" % bad)
+	ok(b.duel.join_link(link_url.get_slice("#", 1).left(4).to_lower()), "link: opens the room")
+	await wait_for(func(): return false, 12.0, [b])
+	ok(b.duel.phase == b.duel.Phase.MEET and b.duel.away(), "link: the friend waits for you")
+	b.queue_redraw()
+	ok(await wait_for(func(): return a.duel.versus and b.duel.versus and a.distance > 60.0 and b.distance > 60.0, 14.0, g), "link: you come back and the race runs")
+	b._go_home()
+	await wait_for(func(): return a.duel.link == null, 8.0, [a])
+	a._go_home()
+	# Anyone
+	a.duel.open_lobby()
+	a.duel.tap("vs_online")
+	ok(await wait_for(func(): return a.duel.link != null and a.duel.link.looking == 0, 6.0, [a]), "anyone: the menu knows that nobody is looking")
+	a.duel.tap("vs_any")
+	b.duel.open_lobby()
+	b.duel.tap("vs_online")
+	ok(await wait_for(func(): return b.duel.link != null and b.duel.link.looking == 1, 6.0, g), "anyone: the other sees one person looking")
+	b.duel.tap("vs_any")
+	ok(await wait_for(func(): return a.duel.versus and b.duel.versus and a.distance > 60.0 and b.distance > 60.0 and not a.duel.rival.is_empty() and not b.duel.rival.is_empty(), 12.0, g), "anyone: race runs")
+	ok(a.duel.link != null and b.duel.link != null and a.duel.link.is_host and not b.duel.link.is_host and absf(a.duel.rival_at() - b.distance) < 8.0, "anyone: one host, and both are where they should be")
+	b._go_home()
+	ok(await wait_for(func(): return a.duel.link == null and a.duel.versus, 8.0, [a]), "anyone: leaving is noticed")
+	a._go_home()
+	for i in 6: # in and out of the menu, quickly
+		a.duel.open_lobby()
+		for id: String in ["vs_online", "vs_any", "vs_type", "vs_online", "vs_any"]:
+			a.duel.tap(id)
+			await wait_for(func(): return false, 0.05 * float(i % 3), [a])
+		a._go_home()
+	ok(a.duel.link == null and a.repairs == 0, "anyone: changing your mind is fine")
 	OS.kill(pid)
 	await create_timer(0.3).timeout
 	a.duel.open_lobby()
 	a.duel.tap("vs_online")
 	a.duel.tap("vs_new")
 	ok(await wait_for(func(): return a.duel.notice == "NO INTERNET", 10.0, [a]), "relay down is explained, got '%s'" % a.duel.notice)
+	a.duel.tap("vs_online")
+	a.duel.tap("vs_any")
+	ok(await wait_for(func(): return a.duel.notice == "NO INTERNET", 10.0, [a]) and a.duel.phase == a.duel.Phase.ONLINE, "and so it is for anyone, on the same screen")
 	for m in g:
 		m._go_home()
 		done(m)
@@ -2755,6 +2801,58 @@ func test_trips() -> void:
 		done(g)
 
 # The time gate: easy to miss, always brings you back, and only the looks change.
+func test_gift() -> void:
+	var m = await game()
+	m.state = m.State.TITLE
+	var draw := func():
+		m.queue_redraw()
+		await process_frame
+		await process_frame
+	for lines: Array in m.gift.PRINT:
+		ok(lines.size() == 5 and lines.all(func(l): return str(l).length() == 5), "print is 5 by 5")
+	for size: Vector2i in [Vector2i(540, 960), Vector2i(540, 1200), Vector2i(1280, 960)]:
+		root.size = size
+		await draw.call()
+		ok(m.tap_buttons.has("gift_open") and m.tap_buttons["gift_open"].position.y > m._vp().y * 0.6, "the box sits at the bottom of the home screen")
+		for more: bool in [false, true]:
+			m.gift.show()
+			m.gift.more = more
+			await draw.call()
+			var rects: Array = m.tap_buttons.values()
+			ok(rects.size() == (6 if more else 5) and not m.tap_buttons.has("start"), "the gift panel stands alone")
+			for i in rects.size():
+				ok(Rect2(0, 0, 540, m._vp().y).encloses(rects[i]) and rects[i].size.x >= 44.0 and rects[i].size.y >= 44.0, "gift buttons fit")
+				for j in i:
+					ok(not rects[i].intersects(rects[j]), "gift buttons apart")
+		m.gift.close()
+	var seen := {}
+	m.gift.show()
+	for k in ["gift_3", "gift_1", "gift_2"]:
+		await draw.call()
+		touch(m, true, m.tap_buttons[k].get_center() + Vector2(m._ox(), 0))
+		touch(m, false, Vector2.ZERO)
+		var url: String = m.gift.link()
+		seen[url] = true
+		ok(url.begins_with("https://") and url.ends_with("/gift/" + m.gift.NAMES[k.right(1).to_int() - 1]) and not (url + m.gift.WORDS).to_lower().contains("rager"), "the link keeps the secret: " + url)
+	ok(seen.size() == 3, "three wrappings, three links")
+	ok(not m.save.data["bow"], "no bow yet")
+	await draw.call()
+	touch(m, true, m.tap_buttons["gift_send"].get_center() + Vector2(m._ox(), 0))
+	ok(m.gift.open and m.gift.told == "LINK COPIED" and m.gift.more, "copied, with other ways to send it")
+	ok(m.save.data["bow"] and m.save.get_script().new(m.save._save_path.get_base_dir() + "/").data["bow"], "who gives gets a bow, and keeps it")
+	m._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	ok(m.gift.open, "the panel is still there when you come back from the share sheet")
+	m._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	ok(not m.gift.open and m.state == m.State.TITLE, "back closes the gift, not the game")
+	m.gift.show()
+	m._start_run(3)
+	ok(not m.gift.open, "a race closes it")
+	steps(m, 2.0)
+	await draw.call()
+	ok(m.repairs == 0, "the bow rides along")
+	root.size = Vector2i(540, 960)
+	done(m)
+
 func test_eras() -> void:
 	var came := 0
 	var kinds := {}

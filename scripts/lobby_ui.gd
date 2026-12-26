@@ -39,21 +39,42 @@ static func draw(d, m) -> void:
 		d.Phase.ONLINE:
 			text(m, top + 62.0, "ONLINE", 34, Color("#fff3d6"))
 			car(m, W * 0.5, top + 150.0, mine, my_col, 0.0)
-			m._draw_button("vs_new", Rect2(70.0, top + 230.0, 400.0, 80.0), "GET A CODE", green, Color("#fff3d6"), light, 26)
-			m._draw_button("vs_type", Rect2(70.0, top + 330.0, 400.0, 80.0), "TYPE A CODE", DARK, Color("#fff3d6"), EDGE, 26)
+			text(m, top + 218.0, _crowd(d), 17, DIM)
+			m._draw_button("vs_any", Rect2(70.0, top + 236.0, 400.0, 84.0), "ANYONE", green, Color("#fff3d6"), light, 32)
+			m._draw_button("vs_new", Rect2(70.0, top + 336.0, 194.0, 70.0), "GET A CODE", m.TEAL, Color("#fff3d6"), Color("#93c5fd"), 16)
+			m._draw_button("vs_type", Rect2(276.0, top + 336.0, 194.0, 70.0), "TYPE A CODE", DARK, Color("#fff3d6"), EDGE, 16)
+			_mode(d, m, top)
+		d.Phase.SEEK:
+			text(m, top + 62.0, "LOOKING", 34, Color("#fff3d6"))
+			var at := Vector2(W * 0.5, top + 190.0)
+			for k in 2:
+				var p := fmod(m.wave_time * 0.5 + float(k) * 0.5, 1.0)
+				m.draw_arc(at, 48.0 + p * 50.0, 0.0, TAU, 40, Color(0.4, 0.9, 1.0, 0.5 * (1.0 - p)), 2.0)
+			car(m, at.x, at.y, mine, my_col, 0.0)
+			text(m, top + 326.0, "YOU ARE " + d.nick(d.my_id, mine), 17, DIM)
+			text(m, top + 366.0, _crowd(d), 20, m.SUN)
 			_mode(d, m, top)
 		d.Phase.CODE:
 			text(m, top + 62.0, "ROOM", 34, Color("#fff3d6"))
 			var code: String = d.link.code if d.link is NetRelay else ""
 			_draw_slots(m, code, top + 150.0)
-			_dots(m, top + 330.0)
-			text(m, top + 380.0, "TELL YOUR FRIEND" if d.link != null and d.link.is_host and code != "" else "CONNECTING", 18, DIM)
+			_dots(m, top + 290.0)
+			if d.link != null and d.link.is_host and code != "":
+				text(m, top + 338.0, "TELL YOUR FRIEND, OR", 18, DIM)
+				m._draw_button("vs_share", Rect2(70.0, top + 362.0, 400.0, 84.0), "SHARE A LINK", green, Color("#fff3d6"), light, 28)
+			else:
+				text(m, top + 338.0, "CONNECTING", 18, DIM)
 		d.Phase.TYPE:
 			_draw_slots(m, d.typed, top + 34.0)
 			for i in NetRelay.LETTERS.length():
 				var ch := NetRelay.LETTERS[i]
 				m._draw_button("vs_key_" + ch, Rect2(58.0 + float(i % 5) * 86.0, top + 140.0 + floorf(i / 5.0) * 66.0, 78.0, 58.0), ch, DARK, Color("#fff3d6"), EDGE, 24)
 			m._draw_button("vs_del", Rect2(58.0, top + 408.0, 422.0, 56.0), "DELETE", DARK, Color("#fff3d6"), EDGE, 18)
+		d.Phase.MEET when d.away() and d._silence > 1.0:
+			text(m, top + 62.0, "YOU ARE IN", 34, Color("#fff3d6"))
+			car(m, W * 0.5, top + 190.0, mine, my_col, 0.0)
+			_dots(m, top + 290.0)
+			text(m, top + 338.0, "YOUR FRIEND IS ON THE WAY", 18, DIM)
 		d.Phase.MEET:
 			text(m, top + 62.0, "GET READY", 34, Color("#fff3d6"))
 			var slide := 60.0 * maxf(0.0, 1.0 - d._meet * 2.5)
@@ -69,6 +90,17 @@ static func draw(d, m) -> void:
 	if note != "":
 		text(m, top + 492.0, note, 17, m.SUN)
 	m._draw_button("menu", Rect2(150.0, top + 508.0, 240.0, 52.0), "HOME", DARK, Color("#fff3d6"), Color("#64748b"), 17)
+
+# How many people are there, in words.
+static func _crowd(d) -> String:
+	if not d.link is NetRelay or d.link.looking < 0:
+		return ""
+	var others: int = d.link.looking - (1 if d.phase == d.Phase.SEEK else 0)
+	if others > 0:
+		return "%d LOOKING NOW" % others
+	if d.link.racing > 0:
+		return "%d RACING NOW" % d.link.racing
+	return "YOU ARE THE FIRST HERE" if d.phase == d.Phase.SEEK else "NOBODY WAITING YET"
 
 # Tap to switch. If either of you wants LAST ONE, that is what you drive.
 static func _mode(d, m, top: float) -> void:

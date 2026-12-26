@@ -15,6 +15,7 @@ const NetLink := preload("res://scripts/net_link.gd")
 const NetLan := preload("res://scripts/net_lan.gd")
 const NetRelay := preload("res://scripts/net_relay.gd")
 const LobbyUI := preload("res://scripts/lobby_ui.gd")
+const Share := preload("res://scripts/share.gd")
 
 const SITE := "example.com/games/rager/play" # the playable web game. The landing page is one step up, at /games/rager.
 const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
@@ -25,6 +26,7 @@ const CATCH_UP := 16.0 # most extra speed for the player behind
 const PX := 2.45 / 0.24 # screen pixels per metre of road
 const SEND_EVERY := 0.05
 const SILENCE_LIMIT := 10.0
+const FRIEND_LIMIT := 150.0 # your friend may still be in the chat app where the link was sent
 const GO_DELAY := 1.5
 const MEET_TIME := 1.4
 const MAX_CARS := 10
@@ -34,7 +36,7 @@ const CAR_BYTES := 32
 const STATE_BYTES := 32
 
 enum Msg { HELLO = 1, START, STATE, SHOVE, GIVE, READY, PING, PONG, BYE, MISSILE, BOOM }
-enum Phase { OFF, CHOOSE, WIFI, ONLINE, CODE, TYPE, MEET, RACE }
+enum Phase { OFF, CHOOSE, WIFI, ONLINE, CODE, TYPE, MEET, RACE, SEEK }
 
 static var lan_targets: Array[String] = [] # tests stay off the real network
 
@@ -117,7 +119,7 @@ func open_lobby() -> void:
 	elif relay_url() == "":
 		_open_wifi()
 	elif not has_wifi():
-		phase = Phase.ONLINE
+		_open_watch()
 	else:
 		phase = Phase.CHOOSE
 
@@ -127,7 +129,63 @@ func _open_wifi() -> void:
 	link = lan
 	phase = Phase.WIFI
 
+# The online menu: a quiet line that tells how many people are looking for a race.
+func _open_watch() -> void:
+	_hang_up()
+	var relay := NetRelay.new()
+	relay.open_any(relay_url(), PROTOCOL)
+	link = relay
+	phase = Phase.ONLINE
+
+func _seek_anyone() -> void:
+	if not (link is NetRelay and (link as NetRelay).anyone and link.status == NetLink.Status.WAITING):
+		_open_watch()
+	(link as NetRelay).seek()
+	phase = Phase.SEEK
+
+# In a room with a code, before the first word from your friend.
+func away() -> bool:
+	return phase == Phase.MEET and not _hello_seen and link is NetRelay and not (link as NetRelay).anyone
+
+# ─── A LINK TO SHARE ──────────────────────────────────────────────────────────
+
+# The invite page: who invites you, race now, or get the app. Its button opens the game with the code.
+func share_url() -> String:
+	if not link is NetRelay or not NetRelay.valid_code((link as NetRelay).code):
+		return ""
+	return "https://%s/race#%s-%s" % [SITE.get_base_dir(), (link as NetRelay).code, nick(my_id, car_index()).replace(" ", "-")]
+
+# The phone's own share sheet where there is one, else the link is copied.
+func share() -> void:
+	var url := share_url()
+	if url == "":
+		return
+	Share.send("Race me in Road Rager:", url, "Race a friend")
+	notice = "LINK COPIED"
+
+# The code in the address of the page, once: a reload goes to the menu.
+static func code_in_address() -> String:
+	if not OS.has_feature("web"):
+		return ""
+	return str(JavaScriptBridge.eval("(function(){try{var c=location.hash.slice(1).toUpperCase();if(c)history.replaceState(null,'',location.pathname+location.search);return c}catch(e){return ''}})()", true)).left(8)
+
+# Someone opened the link: straight into the room.
+func join_link(code: String) -> bool:
+	code = code.to_upper()
+	if not NetRelay.valid_code(code) or relay_url() == "":
+		return false
+	leave()
+	m.state = m.State.LOBBY
+	_open_online(code)
+	return true
+
+func _hang_up() -> void:
+	if link != null:
+		link.close()
+	link = null
+
 func _open_online(code := "") -> void:
+	_hang_up()
 	var relay := NetRelay.new()
 	relay.open(relay_url(), code)
 	link = relay
@@ -140,12 +198,17 @@ func tap(id: String) -> void:
 	elif id == "vs_wifi":
 		_open_wifi()
 	elif id == "vs_online":
-		phase = Phase.ONLINE
+		_open_watch()
+	elif id == "vs_any":
+		_seek_anyone()
 	elif id == "vs_new":
 		_open_online()
 	elif id == "vs_type":
+		_hang_up()
 		typed = ""
 		phase = Phase.TYPE
+	elif id == "vs_share":
+		share()
 	elif id == "vs_del":
 		typed = typed.left(-1)
 	elif id.begins_with("vs_key_") and typed.length() < 4:
@@ -215,7 +278,7 @@ func poll(delta: float) -> void:
 		return
 
 	_silence += minf(delta, 1.0)
-	if _silence > SILENCE_LIMIT:
+	if _silence > (FRIEND_LIMIT if away() else SILENCE_LIMIT):
 		_lost("")
 		return
 	_ping_timer -= delta
@@ -254,8 +317,9 @@ func _lost(why: String) -> void:
 		parked.clear()
 		_judge()
 	else:
-		phase = Phase.CHOOSE if relay_url() != "" else Phase.WIFI
-		notice = why if why != "" else "FRIEND LEFT"
+		var alone := phase == Phase.ONLINE or phase == Phase.SEEK
+		notice = why if why != "" else "TRY AGAIN" if alone else "FRIEND LEFT"
+		phase = Phase.WIFI if relay_url() == "" else Phase.ONLINE if alone or not has_wifi() else Phase.CHOOSE
 		if phase == Phase.WIFI:
 			_open_wifi()
 

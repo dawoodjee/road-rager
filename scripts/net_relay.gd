@@ -1,15 +1,22 @@
 extends "res://scripts/net_link.gd"
 
 # Over the internet. Both games connect out to a small relay (server/relay.py) that passes packets along.
-# One player gets a 4-letter code, the other types it.
+# With a friend: one player gets a 4-letter code, the other types it. With anyone: the relay pairs whoever is looking.
 
 const LETTERS := "BCDFGHJKLMNPQRSTVWXZ" # no vowels, so codes never spell anything
 const CONNECT_TIMEOUT := 8.0
+const HERE_EVERY := 6.0 # still looking, screen on
 
 var code := ""
 var _ws := WebSocketPeer.new()
 var _asked := false
 var _wait := 0.0
+var anyone := false # not a room: looking for whoever is there
+var seeking := false # false: only watching how many there are
+var looking := -1 # how many others and you, or -1 before the first answer
+var racing := 0
+var _version := 0
+var _here := 0.0
 
 func open(url: String, join_code := "") -> void:
 	is_host = join_code == ""
@@ -19,6 +26,16 @@ func open(url: String, join_code := "") -> void:
 	status = Status.WAITING
 	if _ws.connect_to_url(url) != OK:
 		_fail("NO INTERNET")
+
+func open_any(url: String, version: int) -> void:
+	anyone = true
+	_version = version
+	open(url)
+
+func seek() -> void:
+	seeking = true
+	if _asked:
+		_ws.send_text("ANY %d" % _version)
 
 static func valid_code(c: String) -> bool:
 	if c.length() != 4:
@@ -41,7 +58,11 @@ func poll(delta: float) -> void:
 			if not _asked:
 				_asked = true
 				_ws.set_no_delay(true)
-				_ws.send_text("NEW" if is_host else "JOIN " + code)
+				_ws.send_text(("ANY %d" if seeking else "LOOK %d") % _version if anyone else "NEW" if is_host else "JOIN " + code)
+			_here += delta
+			if anyone and status == Status.WAITING and _here > HERE_EVERY:
+				_here = 0.0
+				_ws.send_text("HERE")
 			for i in 64:
 				if _ws.get_available_packet_count() <= 0 or status == Status.CLOSED:
 					break
@@ -56,10 +77,18 @@ func poll(delta: float) -> void:
 func _told(text: String) -> void:
 	if text.begins_with("CODE ") and is_host and valid_code(text.substr(5)):
 		code = text.substr(5)
-	elif text == "PEER":
+	elif text == "PEER" and not anyone:
 		status = Status.OPEN
+	elif anyone and seeking and text in ["PEER HOST", "PEER GUEST"]:
+		is_host = text == "PEER HOST"
+		status = Status.OPEN
+	elif anyone and text.begins_with("COUNT "):
+		var parts := text.split(" ")
+		if parts.size() == 3 and parts[1].is_valid_int() and parts[2].is_valid_int():
+			looking = clampi(parts[1].to_int(), 0, 9999)
+			racing = clampi(parts[2].to_int(), 0, 9999)
 	elif text == "NOROOM":
-		_fail("WRONG CODE")
+		_fail("NO SUCH RACE")
 	elif text == "GONE":
 		_fail("")
 	elif text == "BUSY":
