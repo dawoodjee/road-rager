@@ -2953,7 +2953,7 @@ func _draw_environment(pal: Dictionary) -> void:
 		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
 
 	scenery.draw_right(pal, wb)
-	if not scenery.land(pal) in ["grid", "savanna", "tunnel"] and eras.here == "":
+	if not scenery.land(pal) in ["grid", "savanna", "tunnel", "avenue", "square"] and eras.here == "":
 		_draw_boats(pal, y_top, span_h)
 
 	strip(ROAD_LEFT, ROAD_W, pal["road"], wb)

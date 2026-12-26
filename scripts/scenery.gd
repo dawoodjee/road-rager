@@ -26,6 +26,10 @@ const PROPS := {
 	"dome": {"dome": 34, "tree": 40, "mast": 26},
 	"crystal": {"crystal": 66, "orb": 34},
 	"city": {"palm_small": 40, "roof": 44, "bush": 16},
+	"kaap": {"planter": 100},
+	"table": {"protea": 100},
+	"avenue": {"planter": 100},
+	"square": {"planter": 44, "kiosk": 20, "bench": 36},
 }
 const INK := Color("#1a2340")
 
@@ -105,11 +109,195 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 		"lava":
 			for i in 2:
 				_edge(pal["rock"].lerp(pal["rock_dark"], float(i)), m.ROAD_LEFT - 60.0 - 26.0 * float(i), 14.0, 0.026, float(i) * 2.0, wb)
+		"table":
+			_mountain(pal, wb)
+		"avenue":
+			_paving(pal, wb, m.ROAD_LEFT - 26.0)
+			_buildings(pal, wb, m.ROAD_LEFT - 20.0, -1.0, 0.45)
+		"square":
+			_paving(pal, wb, wb.position.x)
+			for y: float in _rows(720.0, wb):
+				_fountain(Vector2(m.ROAD_LEFT - 52.0 + m.bend_at(y), y), pal)
+		"kaap":
+			_paving(pal, wb, m.ROAD_LEFT - 26.0)
+			_houses(pal, wb)
 		"city": # promenade slabs
 			var x: float = m.ROAD_LEFT - 44.0
 			m.strip(x, 36.0, pal["sand_wet"], wb)
 			for y: float in _rows(34.0, wb):
 				m.draw_line(Vector2(x + m.bend_at(y), y), Vector2(x + 34.0 + m.bend_at(y), y), pal["sand_dune"], 2.0)
+
+# Bo-Kaap: a row of houses down the hill, every one its own colour, with white trim and steps to the street.
+const PAINT: Array[Color] = [Color("#f27d9b"), Color("#4fc4b8"), Color("#ffc94d"), Color("#8fd06a"), Color("#6fa8e8"), Color("#ff8a5c"), Color("#b58ae0")]
+
+func _houses(pal: Dictionary, wb: Rect2) -> void:
+	var gap := 74.0
+	for col in 1 + int(ceilf(maxf(0.0, m._ox()) / 78.0)):
+		for y: float in _rows(gap, wb):
+			var id := roundf((y - m.coast_phase) / gap) + 17.0 * float(col)
+			var x: float = m.ROAD_LEFT - 86.0 - 78.0 * float(col) + m.bend_at(y + gap * 0.5)
+			var jig := fposmod(sin(id * 12.9898) * 43758.5453, 1.0)
+			if jig > (0.88 if col == 0 else 0.5): # a small garden
+				for p: Vector2 in [Vector2(12, 14), Vector2(36, 34), Vector2(14, 44)]: # clipped hedges, square like the houses
+					m.draw_rect(Rect2(Vector2(x, y) + p + Vector2(3.0, 4.0), Vector2(22.0, 20.0)), Color(0, 0, 0, 0.16))
+					m.draw_rect(Rect2(Vector2(x, y) + p, Vector2(22.0, 20.0)), pal["palm_dark"])
+					m.draw_rect(Rect2(Vector2(x, y) + p + Vector2(3.0, 2.0), Vector2(14.0, 11.0)), pal["palm_leaf"])
+				continue
+			var wall: Color = PAINT[absi(int(id) * 3 + int(jig * 2.0)) % PAINT.size()]
+			var r := Rect2(x, y + 3.0, 64.0, 69.0)
+			m.draw_rect(Rect2(r.position + Vector2(5.0, 6.0), r.size), Color(0, 0, 0, 0.18))
+			m.draw_rect(r, wall.darkened(0.34))
+			m.draw_rect(Rect2(r.position + Vector2(4.0, 4.0), Vector2(56.0, 29.0)), wall.darkened(0.2))
+			m.draw_rect(Rect2(r.position + Vector2(10.0 + 26.0 * jig, 11.0), Vector2(10.0, 9.0)), wall.darkened(0.45))
+			var front := Rect2(r.position.x, r.position.y + 36.0, 64.0, 33.0)
+			m.draw_rect(front, wall)
+			m.draw_rect(Rect2(front.position - Vector2(1.0, 3.0), Vector2(66.0, 5.0)), Color("#fffaf0"))
+			for wx: float in [7.0, 45.0]:
+				m.draw_rect(Rect2(front.position + Vector2(wx, 8.0), Vector2(12.0, 14.0)), Color("#fffaf0"))
+				m.draw_rect(Rect2(front.position + Vector2(wx + 2.0, 10.0), Vector2(8.0, 10.0)), Color("#2f4668"))
+			m.draw_rect(Rect2(front.position + Vector2(26.0, 9.0), Vector2(12.0, 24.0)), Color("#fffaf0"))
+			m.draw_rect(Rect2(front.position + Vector2(28.0, 11.0), Vector2(8.0, 22.0)), Color("#7a4a34"))
+
+# Table Mountain from above: fynbos, grey cliffs with gullies, the flat top, and the cloud that pours over its edge.
+func _mountain(pal: Dictionary, wb: Rect2) -> void:
+	var foot: float = m.ROAD_LEFT - 26.0
+	_edge(pal["palm_dark"].lerp(pal["sand"], 0.4), foot + 5.0, 3.0, 0.03, 0.6, wb)
+	_edge(pal["rock_dark"].darkened(0.2), foot - 1.0, 4.0, 0.05, 1.3, wb)
+	_edge(pal["rock_dark"], foot - 6.0, 4.0, 0.05, 1.3, wb)
+	_edge(pal["rock"], foot - 15.0, 6.0, 0.05, 1.3, wb)
+	_edge(pal["rock"].lightened(0.2), foot - 25.0, 4.0, 0.05, 1.3, wb)
+	for y: float in _rows(67.0, wb): # gullies cut into the face, dark on one side and sunlit on the other
+		var jig := fposmod(sin(roundf((y - m.coast_phase) / 67.0) * 12.9898) * 43758.5453, 1.0)
+		var at := Vector2(foot + m.bend_at(y), y + jig * 34.0)
+		var deep := 7.0 + 9.0 * jig
+		m.draw_colored_polygon(PackedVector2Array([at + Vector2(-34.0, -3.0), at + Vector2(-3.0, -deep), at + Vector2(-9.0, deep * 0.5)]), pal["rock_dark"])
+		m.draw_colored_polygon(PackedVector2Array([at + Vector2(-34.0, -3.0), at + Vector2(-9.0, deep * 0.5), at + Vector2(-12.0, deep * 1.5)]), pal["rock"].lightened(0.3))
+		m.draw_line(at + Vector2(-24.0, 27.0), at + Vector2(-7.0, 24.0), pal["rock_dark"], 2.0)
+	_edge(pal["top"].darkened(0.3), foot - 32.0, 2.0, 0.05, 1.3, wb)
+	_edge(pal["top"], foot - 36.0, 2.0, 0.05, 1.3, wb)
+	# The tablecloth: one white sheet with a slow ragged hem, thin in places
+	for layer in 2:
+		var hem := PackedVector2Array()
+		var back := PackedVector2Array()
+		for y: float in _rows(13.0, wb):
+			var wy: float = snappedf(y - m.coast_phase, 1.0)
+			var puff := 17.0 * sin(wy * 0.0042 + 0.8) + 5.0 * absf(sin(wy * 0.06 + float(layer) * 1.1 + m.wave_time * 0.12)) + 3.0 * sin(wy * 0.021 - m.wave_time * 0.25)
+			var x: float = foot - (39.0 if layer == 0 else 47.0) + m.bend_at(y)
+			hem.append(Vector2(x + puff, y))
+			back.append(Vector2(x - (62.0 if layer == 0 else 44.0) - 12.0 * sin(wy * 0.011) - 6.0 * absf(sin(wy * 0.045)) - puff * 0.5, y))
+		back.reverse()
+		hem.append_array(back)
+		m.draw_colored_polygon(hem, Color(1, 1, 1, 0.55 if layer == 0 else 0.92))
+	for y: float in _rows(980.0, wb): # the cable car
+		var low := Vector2(m.ROAD_LEFT - 17.0 + m.bend_at(y + 60.0), y + 60.0)
+		var high := Vector2(foot - 38.0 + m.bend_at(y - 70.0), y - 70.0)
+		m.draw_rect(Rect2(high - Vector2(12.0, 8.0), Vector2(18.0, 16.0)), INK)
+		m.draw_rect(Rect2(high - Vector2(10.0, 6.0), Vector2(14.0, 12.0)), Color("#f4ead6"))
+		m.draw_line(low, high, INK, 1.6)
+		m.draw_line(low + Vector2(5.0, 2.0), high + Vector2(5.0, 2.0), INK, 1.6)
+		m.draw_rect(Rect2(low - Vector2(9.0, 7.0), Vector2(20.0, 16.0)), INK)
+		m.draw_rect(Rect2(low - Vector2(7.0, 5.0), Vector2(16.0, 12.0)), Color("#c8553d"))
+		for k in 2: # one goes up, one comes down
+			var t := 0.5 + 0.36 * sin(m.wave_time * 0.32) * (1.0 if k == 0 else -1.0)
+			var at := low.lerp(high, t) + Vector2(5.0, 2.0) * float(k)
+			m.draw_circle(at + Vector2(3.0, 5.0), 6.5, Color(0, 0, 0, 0.16))
+			m.draw_circle(at, 6.5, INK)
+			m.draw_circle(at, 4.8, Color("#ff6b4a") if k == 0 else Color("#36c2b4"))
+			m.draw_circle(at - Vector2(1.2, 1.2), 1.8, Color("#fff3d6"))
+
+# Big square slabs, light and dark.
+func _paving(pal: Dictionary, wb: Rect2, from: float) -> void:
+	for y: float in _rows(48.0, wb):
+		var row := absi(int(roundf((y - m.coast_phase) / 48.0)))
+		var x: float = m.ROAD_LEFT - 24.0
+		var k := row
+		while x > from:
+			if k % 2 == 0:
+				m.draw_rect(Rect2(x + m.bend_at(y), y, 23.0, 47.0), pal["sand_dune"])
+			x -= 24.0
+			k += 1
+
+# A street of tall houses: a flat roof, and below it the front with lit windows. Some carry a screen.
+func _buildings(pal: Dictionary, wb: Rect2, x: float, way: float, screens: float) -> void:
+	var gap := 212.0
+	var wide := 74.0
+	for col in 1 + int(ceilf(maxf(0.0, m._ox()) / (wide + 6.0))):
+		for y: float in _rows(gap, wb):
+			var id := roundf((y - m.coast_phase) / gap) + (40.0 if way < 0.0 else 0.0) + 17.0 * float(col)
+			var jig := fposmod(sin(id * 12.9898) * 43758.5453, 1.0)
+			var bend: float = m.bend_at(y + gap * 0.5)
+			var at: float = x + bend + (wide + 6.0) * float(col) * way + (0.0 if way > 0.0 else -wide)
+			var tall := 88.0 + 34.0 * jig
+			var body := Rect2(at, y + 4.0, wide, gap - 14.0)
+			var wall: Color = pal["wall"].lerp([Color("#7a5a78"), Color("#4a6a86"), Color("#86705a")][int(jig * 2.99)], 0.4).darkened(minf(0.3, 0.1 * float(col)))
+			m.draw_rect(Rect2(body.position + Vector2(-5.0 if way < 0.0 else 0.0, 7.0), body.size + Vector2(5.0, 0.0)), Color(0, 0, 0, 0.22))
+			m.draw_rect(body, wall.darkened(0.42))
+			m.draw_rect(Rect2(body.position + Vector2(4.0, 4.0), Vector2(wide - 8.0, body.size.y - tall - 6.0)), wall.darkened(0.28))
+			m.draw_rect(Rect2(body.position + Vector2(13.0 + 20.0 * jig, 15.0), Vector2(17.0, 15.0)), wall.darkened(0.5))
+			var front := Rect2(at, body.end.y - tall, wide, tall)
+			m.draw_rect(front, wall.darkened(0.12))
+			m.draw_rect(Rect2(front.position, Vector2(wide, 3.0)), wall.lightened(0.18))
+			if col == 0 and fposmod(jig * 7.0, 1.0) < screens:
+				var sx: float = (x + 5.0 if way > 0.0 else x - 57.0) + bend
+				_screen(Rect2(minf(sx, 478.0 + m._ox()) if way > 0.0 else maxf(sx, 3.0 - m._ox()), front.position.y + 9.0, 52.0, tall - 24.0), absi(int(id)) % 5)
+				continue
+			for row in int((tall - 16.0) / 17.0):
+				for k in 4:
+					var lit := fposmod(sin(id * 3.1 + float(row) * 7.7 + float(k) * 13.3) * 91.7, 1.0)
+					m.draw_rect(Rect2(front.position + Vector2(9.0 + 16.0 * float(k), 10.0 + 17.0 * float(row)), Vector2(8.0, 10.0)), Color("#ffd27a") if lit > 0.55 else wall.darkened(0.45))
+
+func _fountain(at: Vector2, pal: Dictionary) -> void:
+	m.draw_circle(at + Vector2(4.0, 5.0), 27.0, Color(0, 0, 0, 0.2))
+	m.draw_circle(at, 27.0, pal["sand_wet"].lightened(0.25))
+	m.draw_circle(at, 22.5, Color("#3f8fb8"))
+	for k in 2:
+		var ring := fposmod(m.wave_time * 0.5 + 0.5 * float(k), 1.0)
+		m.draw_arc(at, 5.0 + 16.0 * ring, 0.0, TAU, 20, Color(1, 1, 1, 0.5 * (1.0 - ring)), 2.0)
+	for k in 6:
+		m.draw_circle(at + Vector2.from_angle(TAU * float(k) / 6.0 + m.wave_time * 0.2) * 9.0, 2.4, Color(1, 1, 1, 0.8))
+	m.draw_circle(at, 5.0, Color("#dff6ff"))
+
+# Glowing screens with brands of our own world. Slow and soft: the road stays the brightest thing.
+const BRANDS: Array[String] = ["ZAP", "GOAT AIR", "NAP CO", "BUZZ FM", "YOUR AD"]
+
+func _screen(r: Rect2, brand: int) -> void:
+	var t: float = m.wave_time
+	var back: Color = [Color("#e8553f"), Color("#3f9fc4"), Color("#4a4590"), Color("#2aa394"), Color("#e9b94a")][brand]
+	m.draw_rect(r.grow(7.0), Color(back, 0.13))
+	m.draw_rect(r.grow(3.0), INK)
+	m.draw_rect(r, back)
+	var c := r.get_center() - Vector2(0.0, 8.0)
+	match brand:
+		0: # a fizzy drink
+			m.draw_rect(Rect2(c - Vector2(8.0, 13.0), Vector2(16.0, 27.0)), Color("#fff3d6"))
+			m.draw_colored_polygon(PackedVector2Array([c + Vector2(3, -9), c + Vector2(-5, 3), c + Vector2(0, 3), c + Vector2(-2, 11), c + Vector2(5, -1), c + Vector2(0, -1)]), back)
+			for k in 3:
+				var up := fposmod(t * 0.35 + float(k) * 0.33, 1.0)
+				m.draw_circle(c + Vector2(-17.0 + 17.0 * float(k), 14.0 - 26.0 * up), 2.0, Color(1, 1, 1, 0.8 * (1.0 - up)))
+		1: # a goat that flies
+			var g := c + Vector2(sin(t * 0.6) * 9.0, sin(t * 1.3) * 3.0)
+			m.draw_rect(Rect2(g + Vector2(-9.0, -4.0), Vector2(17.0, 9.0)), Color("#fff3d6"))
+			m.draw_rect(Rect2(g + Vector2(7.0, -10.0), Vector2(8.0, 8.0)), Color("#fff3d6"))
+			m.draw_line(g + Vector2(9.0, -10.0), g + Vector2(5.0, -15.0), INK, 2.0)
+			m.draw_line(g + Vector2(-3.0, 1.0), g + Vector2(-12.0, 9.0), Color("#ffd27a"), 5.0)
+			for x: float in [-7.0, 5.0]:
+				m.draw_line(g + Vector2(x, 5.0), g + Vector2(x - 2.0, 10.0), INK, 2.0)
+		2: # a sleeping moon
+			m.draw_circle(c, 13.0, Color("#ffe6a8"))
+			m.draw_circle(c + Vector2(6.0, -4.0), 11.0, back)
+			for k in 3:
+				if fposmod(t * 0.5, 4.0) > float(k):
+					m._say(c + Vector2(4.0 + 7.0 * float(k), 5.0 - 7.0 * float(k)), "Z", HORIZONTAL_ALIGNMENT_LEFT, 12.0, 8, Color("#fff3d6"))
+		3: # a tune
+			for k in 6:
+				var h := 7.0 + 9.0 * absf(sin(t * 1.4 + float(k) * 1.1))
+				m.draw_rect(Rect2(c.x - 23.0 + 8.0 * float(k), c.y + 13.0 - h, 6.0, h), Color("#fff3d6"))
+		_: # free for whoever wants it
+			m.draw_arc(c, 10.0, 0.0, TAU, 20, INK, 2.5)
+			for x: float in [-3.5, 3.5]:
+				m.draw_circle(c + Vector2(x, -2.0), 1.6, INK)
+			m.draw_arc(c, 5.5, 0.3, PI - 0.3, 8, INK, 2.0)
+	m._say(Vector2(r.position.x + 2.0, r.end.y - 5.0), BRANDS[brand], HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 4.0, 10, INK if brand == 4 else Color("#fff3d6"))
 
 # A steel rail with posts, and its shadow on the water.
 func _rail(pal: Dictionary, x: float, wb: Rect2) -> void:
@@ -156,7 +344,13 @@ func draw_right(pal: Dictionary, wb: Rect2) -> void:
 			_blobs(pal, wb, 260.0, 44.0, 13.0, pal["rock_dark"], true)
 		"dino":
 			_blobs(pal, wb, 380.0, 44.0, 12.0, pal["rock"], true)
-		"cliff", "city": # a low wall between the road and the drop
+		"avenue", "square":
+			m.draw_rect(Rect2(x - 60.0, wb.position.y, wb.end.x - x + 60.0, wb.size.y), pal["sand"])
+			m.strip(x, 20.0, pal["sand_wet"], wb)
+			for y: float in _rows(34.0, wb):
+				m.draw_line(Vector2(x + m.bend_at(y), y), Vector2(x + 18.0 + m.bend_at(y), y), pal["sand_dune"], 2.0)
+			_buildings(pal, wb, x + 18.0, 1.0, 1.0 if land(pal) == "square" else 0.45)
+		"cliff", "city", "kaap", "table": # a low wall between the road and the drop
 			var stone: Color = pal["wall"]
 			m.strip(x - 2.0, 15.0, stone.darkened(0.45), wb)
 			for y: float in _rows(32.0, wb):
@@ -324,6 +518,11 @@ func draw_prop(kind: String, at: Vector2, sc: float, item: Dictionary, pal: Dict
 	var shade := Color(0, 0, 0, 0.17)
 	var leaf: Color = pal["palm_leaf"]
 	var dark: Color = pal["palm_dark"]
+	if land(pal) in ["kaap", "table", "avenue"]: # only a narrow kerb is free here
+		if fposmod(float(item["rot"]) * 10.0, 1.0) > 170.0 / (170.0 + maxf(0.0, m._ox())): # wide screens roll more things
+			return
+		at.x = m.ROAD_LEFT - 13.0
+		sc *= 0.72
 	match kind:
 		"tree":
 			m.draw_circle(at + Vector2(7.0, 8.0) * sc, 19.0 * sc, shade)
@@ -497,6 +696,23 @@ func draw_prop(kind: String, at: Vector2, sc: float, item: Dictionary, pal: Dict
 			for k in 4:
 				if (k + int(item["fronds"])) % 3 != 0:
 					m.draw_rect(Rect2(r.end.x - 1.0, r.position.y + (5.0 + 9.5 * float(k)) * sc, 3.0, 5.0 * sc), Color("#ffd27a"))
+		"planter":
+			m.draw_circle(at + Vector2(3.0, 4.0) * sc, 11.0 * sc, shade)
+			m.draw_circle(at, 11.0 * sc, pal["sand_wet"].lightened(0.15))
+			m.draw_circle(at, 8.5 * sc, dark)
+			for p: Vector2 in [Vector2(-3, -2), Vector2(3, 1), Vector2(-1, 4)]:
+				m.draw_circle(at + p * sc, 3.4 * sc, leaf)
+		"kiosk": # a small stall with a striped roof and a warm light
+			m.draw_circle(at + Vector2(0.0, 6.0) * sc, 24.0 * sc, Color(1.0, 0.82, 0.5, 0.09))
+			var r := Rect2(at - Vector2(15.0, 11.0) * sc, Vector2(30.0, 20.0) * sc)
+			m.draw_rect(Rect2(r.position + Vector2(3.0, 5.0), r.size), shade)
+			for k in 5:
+				m.draw_rect(Rect2(r.position + Vector2(6.0 * float(k), 0.0) * sc, Vector2(6.0, 20.0) * sc), Color("#e8553f") if k % 2 == 0 else Color("#fff3d6"))
+			m.draw_rect(Rect2(r.position + Vector2(2.0, 20.0) * sc, Vector2(26.0, 5.0) * sc), Color("#ffd27a"))
+		"bench":
+			_box(Transform2D(0.0, at), Rect2(-5.0 * sc + 2.0, -13.0 * sc + 3.0, 10.0 * sc, 26.0 * sc), shade)
+			for k in 3:
+				_box(Transform2D(0.0, at), Rect2((-5.0 + 3.6 * float(k)) * sc, -13.0 * sc, 2.6 * sc, 26.0 * sc), Color("#a8744a"))
 		"wire_palm":
 			var top := at + Vector2(float(item["lean"]) * 0.6, -16.0 * sc)
 			m.draw_line(at + Vector2(0.0, 10.0 * sc), top, leaf, 2.4)

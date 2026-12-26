@@ -2670,10 +2670,16 @@ func test_trips() -> void:
 		ok(s.level_open(i) and s.level_open(from + 1), "%s opens after stop %d" % [road["name"], from + 1])
 		var before: String = s.data["levels"]
 		s.set_level_stars(i, 2)
-		ok(s.level_stars(i) == 2 and (s.data["levels"] as String).begins_with(before) and not s.level_open(from + 2), "its stars leave the coast alone")
+		ok(s.level_stars(i) == 2 and (s.data["levels"] as String).begins_with(before) and (from + 2 >= first or not s.level_open(from + 2)), "its stars leave the coast alone")
 		ok(GD.STYLES.has(road["look"]) and GD.goal_text(road["goal"]).length() <= 34 and str(road["place"]).length() <= 14, "%s is complete" % road["name"])
 		for land: String in road.get("lands", []):
 			ok(GD.STYLES.has(land), "land " + land)
+		if road.has("lands"): # it starts in the first land and gets to the last
+			m._pick_level(i)
+			m._start_run(3)
+			m._change_land(0.99)
+			ok(road["lands"][0] == road["look"] and m.style_mode == road["lands"][-1], "%s goes from land to land" % road["name"])
+			m._go_home()
 		for j in i:
 			var apart: Vector2 = (m._level_spot(i) - m._level_spot(j)).abs()
 			ok(maxf(apart.x, apart.y) >= 44.0, "%s is far enough from road %d for a thumb (%s)" % [road["name"], j + 1, apart])
