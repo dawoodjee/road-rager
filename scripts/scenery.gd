@@ -29,7 +29,7 @@ const PROPS := {
 	"kaap": {"planter": 100},
 	"table": {"protea": 100},
 	"avenue": {"planter": 100},
-	"square": {"planter": 44, "kiosk": 20, "bench": 36},
+	"square": {"kiosk": 100},
 }
 const INK := Color("#1a2340")
 
@@ -115,9 +115,8 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 			_paving(pal, wb, m.ROAD_LEFT - 26.0)
 			_buildings(pal, wb, m.ROAD_LEFT - 20.0, -1.0, 0.45)
 		"square":
-			_paving(pal, wb, wb.position.x)
-			for y: float in _rows(720.0, wb):
-				_fountain(Vector2(m.ROAD_LEFT - 52.0 + m.bend_at(y), y), pal)
+			_paving(pal, wb, m.ROAD_LEFT - 26.0)
+			_buildings(pal, wb, m.ROAD_LEFT - 20.0, -1.0, 1.0)
 		"kaap":
 			_paving(pal, wb, m.ROAD_LEFT - 26.0)
 			_houses(pal, wb)
@@ -221,13 +220,17 @@ func _paving(pal: Dictionary, wb: Rect2, from: float) -> void:
 func _buildings(pal: Dictionary, wb: Rect2, x: float, way: float, screens: float) -> void:
 	var gap := 212.0
 	var wide := 74.0
+	var big := land(pal) == "square" # screens from top to bottom, and the red steps
 	for col in 1 + int(ceilf(maxf(0.0, m._ox()) / (wide + 6.0))):
 		for y: float in _rows(gap, wb):
 			var id := roundf((y - m.coast_phase) / gap) + (40.0 if way < 0.0 else 0.0) + 17.0 * float(col)
 			var jig := fposmod(sin(id * 12.9898) * 43758.5453, 1.0)
 			var bend: float = m.bend_at(y + gap * 0.5)
 			var at: float = x + bend + (wide + 6.0) * float(col) * way + (0.0 if way > 0.0 else -wide)
-			var tall := 88.0 + 34.0 * jig
+			var tall := (158.0 if big and col == 0 else 88.0) + 34.0 * jig
+			if big and col == 0 and way < 0.0 and posmod(int(id), 4) == 0:
+				_red_steps(Rect2(maxf(at, 2.0 - m._ox()), y + 6.0, minf(wide, at + wide - 2.0 + m._ox()), gap - 18.0))
+				continue
 			var body := Rect2(at, y + 4.0, wide, gap - 14.0)
 			var wall: Color = pal["wall"].lerp([Color("#7a5a78"), Color("#4a6a86"), Color("#86705a")][int(jig * 2.99)], 0.4).darkened(minf(0.3, 0.1 * float(col)))
 			m.draw_rect(Rect2(body.position + Vector2(-5.0 if way < 0.0 else 0.0, 7.0), body.size + Vector2(5.0, 0.0)), Color(0, 0, 0, 0.22))
@@ -239,29 +242,45 @@ func _buildings(pal: Dictionary, wb: Rect2, x: float, way: float, screens: float
 			m.draw_rect(Rect2(front.position, Vector2(wide, 3.0)), wall.lightened(0.18))
 			if col == 0 and fposmod(jig * 7.0, 1.0) < screens:
 				var sx: float = (x + 5.0 if way > 0.0 else x - 57.0) + bend
-				_screen(Rect2(minf(sx, 478.0 + m._ox()) if way > 0.0 else maxf(sx, 3.0 - m._ox()), front.position.y + 9.0, 52.0, tall - 24.0), absi(int(id)) % 5)
+				_screen(Rect2(minf(sx, 478.0 + m._ox()) if way > 0.0 else maxf(sx, 3.0 - m._ox()), front.position.y + 9.0, 52.0, minf(tall - 24.0, 98.0)), absi(int(id)) % 5)
+				if big: # a second one below it
+					_screen(Rect2(minf(sx, 478.0 + m._ox()) if way > 0.0 else maxf(sx, 3.0 - m._ox()), front.position.y + 115.0, 52.0, tall - 124.0), -1 - absi(int(id)) % 3)
 				continue
 			for row in int((tall - 16.0) / 17.0):
 				for k in 4:
 					var lit := fposmod(sin(id * 3.1 + float(row) * 7.7 + float(k) * 13.3) * 91.7, 1.0)
 					m.draw_rect(Rect2(front.position + Vector2(9.0 + 16.0 * float(k), 10.0 + 17.0 * float(row)), Vector2(8.0, 10.0)), Color("#ffd27a") if lit > 0.55 else wall.darkened(0.45))
 
-func _fountain(at: Vector2, pal: Dictionary) -> void:
-	m.draw_circle(at + Vector2(4.0, 5.0), 27.0, Color(0, 0, 0, 0.2))
-	m.draw_circle(at, 27.0, pal["sand_wet"].lightened(0.25))
-	m.draw_circle(at, 22.5, Color("#3f8fb8"))
-	for k in 2:
-		var ring := fposmod(m.wave_time * 0.5 + 0.5 * float(k), 1.0)
-		m.draw_arc(at, 5.0 + 16.0 * ring, 0.0, TAU, 20, Color(1, 1, 1, 0.5 * (1.0 - ring)), 2.0)
-	for k in 6:
-		m.draw_circle(at + Vector2.from_angle(TAU * float(k) / 6.0 + m.wave_time * 0.2) * 9.0, 2.4, Color(1, 1, 1, 0.8))
-	m.draw_circle(at, 5.0, Color("#dff6ff"))
+# The red steps of Times Square, with people resting on them. They glow from below.
+func _red_steps(r: Rect2) -> void:
+	m.draw_rect(r.grow(5.0), Color(1.0, 0.25, 0.2, 0.12))
+	m.draw_rect(r, INK)
+	var n := 11
+	var h := (r.size.y - 6.0) / float(n)
+	for k in n:
+		var step := Rect2(r.position.x + 3.0, r.position.y + 3.0 + h * float(k), r.size.x - 6.0, h)
+		m.draw_rect(step, Color("#c8322c").lightened(0.05 * float(k % 2)))
+		m.draw_rect(Rect2(step.position, Vector2(step.size.x, 3.0)), Color("#ff7a63"))
+		if k % 2 == 1:
+			var at := step.position + Vector2(9.0 + fposmod(float(k) * 17.0, maxf(1.0, step.size.x - 18.0)), h * 0.6)
+			m.draw_circle(at + Vector2(1.5, 2.5), 6.0, Color(0, 0, 0, 0.25))
+			m.draw_rect(Rect2(at - Vector2(6.0, 2.0), Vector2(12.0, 7.0)), PAINT[k % PAINT.size()])
+			m.draw_circle(at - Vector2(0.0, 2.0), 3.8, [Color("#5b3a29"), Color("#c98f63"), Color("#8a5a3c")][k % 3])
 
 # Glowing screens with brands of our own world. Slow and soft: the road stays the brightest thing.
 const BRANDS: Array[String] = ["ZAP", "GOAT AIR", "NAP CO", "BUZZ FM", "YOUR AD"]
 
 func _screen(r: Rect2, brand: int) -> void:
 	var t: float = m.wave_time
+	if brand < 0: # only moving colour: a sunset, a wave or falling confetti
+		m.draw_rect(r.grow(3.0), INK)
+		var rows := int(r.size.y / 6.0)
+		for k in rows:
+			var line := Rect2(r.position.x, r.position.y + r.size.y * float(k) / float(rows), r.size.x, r.size.y / float(rows) + 0.5)
+			var p := 0.5 + 0.5 * sin(float(k) * 0.7 - t * 0.9)
+			var pair: Array = [[Color("#ff8a5c"), Color("#7a3f8f")], [Color("#58d6d0"), Color("#2a5fa8")], [Color("#ffd166"), Color("#e8553f")]][-1 - brand]
+			m.draw_rect(line, (pair[0] as Color).lerp(pair[1], p))
+		return
 	var back: Color = [Color("#e8553f"), Color("#3f9fc4"), Color("#4a4590"), Color("#2aa394"), Color("#e9b94a")][brand]
 	m.draw_rect(r.grow(7.0), Color(back, 0.13))
 	m.draw_rect(r.grow(3.0), INK)
@@ -518,7 +537,7 @@ func draw_prop(kind: String, at: Vector2, sc: float, item: Dictionary, pal: Dict
 	var shade := Color(0, 0, 0, 0.17)
 	var leaf: Color = pal["palm_leaf"]
 	var dark: Color = pal["palm_dark"]
-	if land(pal) in ["kaap", "table", "avenue"]: # only a narrow kerb is free here
+	if land(pal) in ["kaap", "table", "avenue", "square"]: # only a narrow kerb is free here
 		if fposmod(float(item["rot"]) * 10.0, 1.0) > 170.0 / (170.0 + maxf(0.0, m._ox())): # wide screens roll more things
 			return
 		at.x = m.ROAD_LEFT - 13.0

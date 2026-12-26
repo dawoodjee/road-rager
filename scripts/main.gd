@@ -1693,6 +1693,8 @@ func _spawn_traffic_car(progress: float, from_rear: bool) -> void:
 		"roasted": false,
 		"hit_cd": 0.0,
 	})
+	if not duel.versus and not is_hothead and str(arch["shape"]) in ["sedan", "hatch", "muscle", "sport"] and fx_rng.randf() < float(level_rules.get("cabs", 0.0)):
+		traffic[-1].merge({"color": Color("#f7c325"), "roof": Color("#1e293b"), "cab": true}, true)
 	if is_elite:
 		traffic[-1]["elite"] = true
 		traffic[-1]["can_shift"] = false
@@ -3357,6 +3359,9 @@ func _draw_traffic() -> void:
 		if not eras.draw_car(tc, bcol):
 			_draw_car_shape(tx, ty, tw, th, bcol, tc["roof"], float(tc["spin"]), false, is_car_ev, str(tc.get("shape", "sedan")), false, lights_lit, braking_tc, bright_day_hl)
 
+		if tc.has("cab") and not bool(tc["wrecked"]) and eras.here == "": # the lamp on a taxi's roof
+			draw_rect(Rect2(tx - 8.0, ty - 3.0, 16.0, 8.0), INK)
+			draw_rect(Rect2(tx - 6.0, ty - 1.0, 12.0, 4.0), CREAM)
 		if tc.has("service"):
 			_draw_service_marks(tc)
 			continue
@@ -4174,6 +4179,23 @@ func _map_shape(points: Array[Vector2]) -> PackedVector2Array:
 		out.append(_map_spot(points[i].lerp(points[(i + 1) % points.size()], 0.22)))
 	return out
 
+func _draw_flight(from: Vector2, to: Vector2, ready: bool) -> void:
+	var over := (from + to) * 0.5 + Vector2(0.0, 70.0)
+	var col := CORAL if ready else Color(INK, 0.4)
+	for k in range(1, 24):
+		draw_circle(from.bezier_interpolate(over, over, to, float(k) / 24.0), 2.2, col)
+	if not ready:
+		return
+	var t := fmod(wave_time * 0.07, 1.0)
+	var at := from.bezier_interpolate(over, over, to, t)
+	draw_set_transform(at, (from.bezier_interpolate(over, over, to, t + 0.01) - at).angle(), Vector2.ONE)
+	for part: Array in [[Color(INK, 0.25), Vector2(3.0, 5.0)], [CREAM, Vector2.ZERO]]:
+		var o: Vector2 = part[1]
+		draw_line(o + Vector2(-11.0, 0.0), o + Vector2(11.0, 0.0), part[0], 5.0)
+		draw_colored_polygon(PackedVector2Array([o + Vector2(4.0, 0.0), o + Vector2(-5.0, -12.0), o + Vector2(-9.0, -12.0), o + Vector2(-3.0, 0.0), o + Vector2(-9.0, 12.0), o + Vector2(-5.0, 12.0)]), part[0])
+		draw_line(o + Vector2(-10.0, -5.0), o + Vector2(-10.0, 5.0), part[0], 3.0)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
 func _draw_map() -> void:
 	var cy := _vp().y * 0.5
 	var sea := Color("#1d6f8c")
@@ -4213,7 +4235,9 @@ func _draw_map() -> void:
 
 	for i in range(GameData.LEVELS.size(), GameData.road_count()): # side trips: a dirt track inland
 		var from := _level_spot(int(GameData.road(i)["from"]))
-		if save.level_open(i):
+		if GameData.road(i).has("fly"): # over the ocean, by plane
+			_draw_flight(from, _level_spot(i), save.level_open(i))
+		elif save.level_open(i):
 			draw_line(from, _level_spot(i), CREAM, 8.0)
 			draw_line(from, _level_spot(i), Color("#a8703c"), 4.5)
 		else:

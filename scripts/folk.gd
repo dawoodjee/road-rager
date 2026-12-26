@@ -52,7 +52,10 @@ func _one(kind: String, x: float, y: float) -> Dictionary:
 
 func group(y: float) -> void:
 	var edge: float = m.ROAD_LEFT
-	match dice.randi_range(0, 2):
+	var who := dice.randi_range(0, 2)
+	if who == 2 and m.scenery.land(m._style()) in ["avenue", "square"]: # no goats in New York
+		who = 0
+	match who:
 		0:
 			for i in 3:
 				_one("fan", edge - 20.0 - 6.0 * float(i % 2), y + float(i) * 29.0)

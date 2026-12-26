@@ -718,7 +718,7 @@ const STYLES := {
 		"rough": 0.8,
 	},
 	"AVENUE": {
-		"label": "THE AVENUE",
+		"label": "BROADWAY",
 		"sand": Color("#33304a"),
 		"sand_dune": Color("#2c2941"),
 		"sand_wet": Color("#4c4866"),
@@ -742,7 +742,7 @@ const STYLES := {
 		"rough": 0.3,
 	},
 	"SQUARE": {
-		"label": "CENTRAL SQUARE",
+		"label": "TIMES SQUARE",
 		"sand": Color("#4a4563"),
 		"sand_dune": Color("#413c59"),
 		"sand_wet": Color("#5e587a"),
@@ -994,7 +994,7 @@ const TRIPS := [
 	{"name": "ELEPHANT WALK", "from": 7, "goal": {"life": 4.0}, "place": "SOUTH LUANGWA", "at": Vector2(32.6, -13.0), "look": "SAVANNA", "bends": [32.0, 3100.0, 7.0, 1000.0], "length": 6000.0, "heat": [0.35, 0.75], "boss": 4.0, "herd": true},
 	{"name": "UNDER WATER", "from": 8, "goal": {"time": 92.0}, "place": "LAKE MWERU", "at": Vector2(26.3, -7.2), "look": "TUNNEL", "bends": [34.0, 3900.0, 5.0, 1250.0], "length": 6500.0, "heat": [0.5, 0.9], "boss": 5.0, "guest": ""},
 	{"name": "FLAT OUT", "from": 4, "goal": {"time": 78.0}, "place": "TABLE MOUNTAIN", "at": Vector2(17.6, -27.6), "look": "KAAP", "lands": ["KAAP", "TABLE"], "bends": [28.0, 1900.0, 9.0, 800.0], "length": 5500.0, "heat": [0.3, 0.65], "boss": 4.0},
-	{"name": "CITY LIGHTS", "from": 10, "goal": {"points": 37500}, "place": "CENTRAL SQUARE", "at": Vector2(39.5, 33.5), "look": "AVENUE", "lands": ["AVENUE", "SQUARE"], "bends": [16.0, 3400.0, 5.0, 1100.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0},
+	{"name": "CITY LIGHTS", "from": 10, "goal": {"points": 37000}, "place": "TIMES SQUARE", "at": Vector2(-13.0, 40.8), "fly": true, "look": "AVENUE", "lands": ["AVENUE", "SQUARE"], "cabs": 1.0, "bends": [12.0, 3400.0, 4.0, 1100.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0},
 ]
 
 static func road_count() -> int:
