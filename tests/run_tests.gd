@@ -46,6 +46,7 @@ func _initialize() -> void:
 		"goals": test_goals()
 		"scenes": test_scenes()
 		"sprint": test_sprint()
+		"folk": test_folk()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2370,5 +2371,91 @@ func test_sprint() -> void:
 	var g := duelists(FakeLink.pair(4, 0.0, 0.0, 0.0))
 	both(g, 4.0, false)
 	ok(g[0].sprint.at_share > 1.0 and g[1].sprint.at_share > 1.0, "no rival with a friend")
+	for one in g:
+		done(one)
+
+# People: nobody is ever under a car, close calls cost points, bad guys pay.
+func test_folk() -> void:
+	for kind: String in ["person", "thief", "minister"]:
+		var paid := 0
+		for run in 25:
+			var m := game(run, "volt_hatch" if run % 2 else "pony_gt")
+			m.level_rules = GD.LEVELS[4]
+			m.style_mode = "PEAK"
+			steps(m, 2.5)
+			m.traffic.clear()
+			m.folk.folk.clear()
+			m.folk.next_cross = 1e4
+			m.folk.next_group = 1e4
+			var one: Dictionary = m.folk.cross(m._world_bounds().position.y - 40.0, kind)
+			var r := RandomNumberGenerator.new()
+			r.seed = run
+			var aim := run % 2 == 0
+			var under := false
+			var before: int = 0
+			var charged := 0
+			for i in 180:
+				m.spawn_timer = 9.0
+				m.rear_spawn_timer = 9.0
+				m.robots.plan.clear()
+				m.invuln_timer = 1.0
+				m.boosting = run % 5 == 0
+				m.boost = 50.0
+				m.pointer_down = true
+				m.drag_throttle = 1.0
+				if aim: # straight at them
+					m.player_vx = clampf((float(one["x"]) - m.player_x) * 14.0, -440.0, 440.0)
+				else:
+					m.player_vx = r.randf_range(-440.0, 440.0) if i % 20 == 0 else m.player_vx
+				m._process(DT)
+				if absf(float(one["y"]) - m.player_y) < 46.0 and absf(float(one["x"]) - m.player_x) < 24.0:
+					under = true
+			ok(not under, "%s %d: never under your car" % [kind, run])
+			ok(m.repairs == 0 and m.folk.scares + m.folk.caught <= 1, "%s %d: counts once" % [kind, run])
+			ok(m.folk.scares == 0 or kind == "person", "bad guys cost nothing")
+			ok(m.folk.caught == 0 or kind != "person", "only bad guys pay")
+			if aim:
+				charged = m.folk.scares if kind == "person" else m.folk.caught
+				paid += charged
+			done(m)
+		ok(paid >= 10, "%s: aiming at them counts (%d of 13)" % [kind, paid])
+	# Whole races: other cars miss them too, nothing piles up, points never go below zero
+	var met := 0
+	for run in 6:
+		var m := game(run)
+		m.level = 7
+		m.save.data["levels"] = "333333333333"
+		m._pick_level(7)
+		m._start_run(run)
+		var hit := false
+		for i in 60 * 70:
+			m.invuln_timer = 1.0
+			m.energy = 80.0
+			if i % 28 == 0:
+				steer(m, pick_lane(m))
+			if run == 5:
+				m.score = 0
+			m._process(DT)
+			if m.state != m.State.PLAYING and m.state != m.State.BOSS_INTRO:
+				break
+			for one: Dictionary in m.folk.folk:
+				if float(one["pace"]) > 0.0:
+					met += 1
+				for tc: Dictionary in m.traffic:
+					hit = hit or (float(one["pace"]) > 0.0 and absf(float(one["y"]) - float(tc["y"])) < 40.0 and absf(float(one["x"]) - float(tc["x"])) < 16.0)
+			if m.folk.folk.size() > m.folk.MOST or m.score < 0:
+				ok(false, "people pile up, or points below zero")
+				break
+			if i % 400 == 399:
+				m.folk.folk.append({"kind": "person"}) # rubbish is thrown out
+		ok(not hit and m.repairs == 0, "race %d: no car runs anyone over" % run)
+		m.queue_redraw()
+		m._go_home()
+		ok(m.folk.folk.is_empty(), "nobody is left behind")
+		done(m)
+	ok(met > 100, "people do cross (%d frames)" % met)
+	var g := duelists(FakeLink.pair(4, 0.0, 0.0, 0.0))
+	both(g, 12.0, false)
+	ok(g[0].folk.folk.is_empty() and g[1].folk.folk.is_empty(), "nobody crosses in a race with a friend")
 	for one in g:
 		done(one)

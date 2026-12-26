@@ -20,6 +20,7 @@ const Robots := preload("res://scripts/robots.gd")
 const Guests := preload("res://scripts/guests.gd")
 const Scenes := preload("res://scripts/scenes.gd")
 const Sprint := preload("res://scripts/sprint.gd")
+const Folk := preload("res://scripts/folk.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 
 const W := 540.0
@@ -63,6 +64,7 @@ var scenery # what stands beside the road, see scenery.gd
 var verge_cd := 0.0 # since the last thing you drove into beside the road
 var _was_off := false
 var guests # rare visitors, see guests.gd
+var folk # people beside and on the road, see folk.gd
 var sprint # a rival who wants to race, see sprint.gd
 var scenes # Jr's story, see scenes.gd
 var robots # robots, weapons and traps, see robots.gd
@@ -223,6 +225,7 @@ func _ready() -> void:
 	guests = Guests.new(self)
 	scenes = Scenes.new(self)
 	sprint = Sprint.new(self)
+	folk = Folk.new(self)
 	scenery = Scenery.new(self)
 	if soaking:
 		add_child(Soak.new(self))
@@ -481,6 +484,7 @@ func _next_leg() -> void:
 	robots.plan_ahead()
 	guests.plan_ahead()
 	sprint.plan_ahead()
+	folk.plan_ahead()
 	_enter_road()
 
 # A road with "lands" passes through several of them.
@@ -595,6 +599,7 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	robots.start()
 	guests.start()
 	sprint.start()
+	folk.start()
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
@@ -737,6 +742,7 @@ func _go_home() -> void:
 	_close_sound()
 	state = State.TITLE
 	sprint.phase = ""
+	folk.folk.clear()
 	endless = false
 	_show_title_look()
 	_seed_roadside()
@@ -1261,6 +1267,7 @@ func _step(delta: float) -> void:
 	robots.step(delta, px_per_sec * delta)
 	guests.step(delta, px_per_sec * delta)
 	sprint.step(delta, px_per_sec * delta)
+	folk.step(delta, px_per_sec * delta)
 	if duel.versus:
 		duel.step(delta)
 	_update_boss(delta)
@@ -1384,6 +1391,7 @@ func _process_dying(delta: float) -> void:
 	robots.coast(dt, px_per_sec * dt)
 	guests.coast(dt, px_per_sec * dt)
 	sprint.coast(dt, px_per_sec * dt)
+	folk.coast(dt, px_per_sec * dt)
 	_update_fx(delta, px_per_sec)
 
 	if duel.versus:
@@ -1454,6 +1462,7 @@ func _roll_over_line(delta: float) -> void:
 	robots.coast(delta, px * delta)
 	guests.coast(delta, px * delta)
 	sprint.coast(delta, px * delta)
+	folk.coast(delta, px * delta)
 	if fx_rng.randf() < 0.5:
 		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
 		_emit_sparks(fx_rng.randf_range(ROAD_LEFT, ROAD_RIGHT), player_y - fx_rng.randf_range(60.0, 330.0), 4, cols[fx_rng.randi_range(0, 3)])
@@ -2726,6 +2735,8 @@ func _draw() -> void:
 	_off_bend()
 	robots.draw_ground()
 	guests.draw_ground()
+	_off_bend()
+	folk.draw()
 	_off_bend()
 	_draw_pickups()
 	_off_bend()
