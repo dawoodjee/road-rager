@@ -22,6 +22,7 @@ const Scenes := preload("res://scripts/scenes.gd")
 const Sprint := preload("res://scripts/sprint.gd")
 const Folk := preload("res://scripts/folk.gd")
 const Herd := preload("res://scripts/herd.gd")
+const Eras := preload("res://scripts/eras.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 
 const W := 540.0
@@ -67,6 +68,7 @@ var _was_off := false
 var guests # rare visitors, see guests.gd
 var folk # people beside and on the road, see folk.gd
 var herd # elephants, see herd.gd
+var eras # time travel, see eras.gd
 var sprint # a rival who wants to race, see sprint.gd
 var scenes # Jr's story, see scenes.gd
 var robots # robots, weapons and traps, see robots.gd
@@ -229,6 +231,7 @@ func _ready() -> void:
 	sprint = Sprint.new(self)
 	folk = Folk.new(self)
 	herd = Herd.new(self)
+	eras = Eras.new(self)
 	scenery = Scenery.new(self)
 	if soaking:
 		add_child(Soak.new(self))
@@ -488,12 +491,13 @@ func _next_leg() -> void:
 	guests.plan_ahead()
 	sprint.plan_ahead()
 	folk.plan_ahead()
+	eras.plan_ahead()
 	_enter_road()
 
 # A road with "lands" passes through several of them.
 func _change_land(progress: float) -> void:
 	var lands: Array = level_rules.get("lands", [])
-	if endless or lands.is_empty():
+	if endless or lands.is_empty() or eras.here != "":
 		return
 	var look := str(lands[mini(int(progress * lands.size()), lands.size() - 1)])
 	if look != style_mode:
@@ -604,6 +608,7 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	sprint.start()
 	folk.start()
 	herd.start()
+	eras.start()
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
@@ -748,6 +753,7 @@ func _go_home() -> void:
 	sprint.phase = ""
 	folk.folk.clear()
 	herd.herd.clear()
+	eras.clear()
 	endless = false
 	_show_title_look()
 	_seed_roadside()
@@ -1292,6 +1298,7 @@ func _step(delta: float) -> void:
 	sprint.step(delta, px_per_sec * delta)
 	folk.step(delta, px_per_sec * delta)
 	herd.step(delta, px_per_sec * delta)
+	eras.step(delta, px_per_sec * delta)
 	if duel.versus:
 		duel.step(delta)
 	_update_boss(delta)
@@ -1585,7 +1592,7 @@ func _update_spawners(delta: float) -> void:
 			service_count += 1
 
 func _spawn_emergency_scene() -> void:
-	if scenery.land(_style()) == "tunnel": # nowhere to stand
+	if scenery.land(_style()) == "tunnel" or eras.here != "": # nowhere to stand, or no ambulances yet
 		return
 	var wb := _world_bounds()
 	emergency_scenes.append({
@@ -2765,6 +2772,7 @@ func _draw() -> void:
 	_draw_parts()
 	_off_bend()
 	robots.draw_ground()
+	eras.draw_ground()
 	guests.draw_ground()
 	_off_bend()
 	folk.draw()
@@ -2924,7 +2932,7 @@ func _draw_environment(pal: Dictionary) -> void:
 		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
 
 	scenery.draw_right(pal, wb)
-	if not scenery.land(pal) in ["grid", "savanna", "tunnel"]:
+	if not scenery.land(pal) in ["grid", "savanna", "tunnel"] and eras.here == "":
 		_draw_boats(pal, y_top, span_h)
 
 	strip(ROAD_LEFT, ROAD_W, pal["road"], wb)
@@ -3039,7 +3047,7 @@ func _draw_boats(pal: Dictionary, y_top: float, span_h: float) -> void:
 
 # Three gulls gliding along the beach, away from the road so they never hide anything.
 func _draw_gulls() -> void:
-	if _is_dark() or scenery.land(_style()) in ["grid", "tunnel"]:
+	if _is_dark() or scenery.land(_style()) in ["grid", "tunnel"] or eras.here != "":
 		return
 	var wb := _world_bounds()
 	var y := fmod(coast_phase * 0.6 + 900.0, 3100.0) + wb.position.y - 80.0
@@ -3325,7 +3333,8 @@ func _draw_traffic() -> void:
 		var lights_lit := (dark or is_hot) and not bool(tc["wrecked"])
 		var bright_day_hl := is_hot and (not enraged or sin(wave_time * 28.0) > -0.3)
 		var braking_tc := float(tc.get("brake_flash", 0.0)) > 0.0 or enraged
-		_draw_car_shape(tx, ty, tw, th, bcol, tc["roof"], float(tc["spin"]), false, is_car_ev, str(tc.get("shape", "sedan")), false, lights_lit, braking_tc, bright_day_hl)
+		if not eras.draw_car(tc, bcol):
+			_draw_car_shape(tx, ty, tw, th, bcol, tc["roof"], float(tc["spin"]), false, is_car_ev, str(tc.get("shape", "sedan")), false, lights_lit, braking_tc, bright_day_hl)
 
 		if tc.has("service"):
 			_draw_service_marks(tc)

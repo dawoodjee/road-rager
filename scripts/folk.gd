@@ -41,6 +41,8 @@ func plan_ahead() -> void:
 	next_cross = m.distance + dice.randf_range(500.0, 900.0)
 
 func _land_ok() -> bool:
+	if m.eras.here != "":
+		return false
 	return not m.scenery.land(m._style()) in ["grid", "bridge", "tunnel"]
 
 func _one(kind: String, x: float, y: float) -> Dictionary:
@@ -85,7 +87,7 @@ func step(delta: float, dy: float) -> void:
 			group(top - 90.0)
 	if m.distance >= next_cross:
 		next_cross = m.distance + dice.randf_range(620.0, 1100.0)
-		if quiet and (m.endless or m.level > 0) and not bool(m.boss.get("active", false)) and not m.sprint.busy() and m.guests.who == "" and not m.herd.busy() and _open(top - 60.0):
+		if quiet and (m.endless or m.level > 0) and not bool(m.boss.get("active", false)) and not m.sprint.busy() and m.guests.who == "" and not m.herd.busy() and not m.eras.busy() and _open(top - 60.0):
 			cross(top - 60.0)
 	_move(delta, dy)
 

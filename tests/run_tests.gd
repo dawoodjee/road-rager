@@ -49,6 +49,7 @@ func _initialize() -> void:
 		"folk": test_folk()
 		"legends": test_legends()
 		"trips": test_trips()
+		"eras": test_eras()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2752,3 +2753,91 @@ func test_trips() -> void:
 		ok(g.repairs == 0 and is_finite(g.player_x), "elephants survive %s" % cut)
 		ok(cut != "home" or not g.herd.busy(), "and are gone at home")
 		done(g)
+
+# The time gate: easy to miss, always brings you back, and only the looks change.
+func test_eras() -> void:
+	var came := 0
+	var kinds := {}
+	for i in 200:
+		var m := game(i)
+		m.level = 10
+		m.level_rules = GD.LEVELS[10]
+		m.guests.start()
+		m.eras.start()
+		if m.eras.next != "":
+			came += 1
+			kinds[m.eras.next] = true
+			ok(m.guests.next == "", "one wonder a road") if m.guests.next != "" else null
+		m.level = 6
+		m.eras.start()
+		ok(m.eras.next == "", "not before stop 10") if m.eras.next != "" else null
+		m._start_run(i, true)
+		ok(m.eras.next == "", "not on the plain road") if m.eras.next != "" else null
+		done(m)
+	ok(came > 90 and came < 150 and kinds.size() == 5, "now and then, and all five times (%d of 200, %d)" % [came, kinds.size()])
+
+	for id: String in load("res://scripts/eras.gd").TIMES:
+		ok(GD.STYLES.has(id), "%s has a look" % id)
+		for way: String in ["through", "past"]:
+			for run in 3:
+				var m := game(run)
+				m.save.data["levels"] = "3".repeat(12)
+				m._pick_level(9 + run)
+				m._start_run(run)
+				steps(m, 3.0)
+				var look: String = m.style_mode
+				m.eras.open_gate(id)
+				var been := 0
+				var back := false
+				for i in 60 * 45:
+					m.energy = 90.0
+					m.hearts = 5.0
+					m.sprint.at_share = 2.0
+					if m.state != m.State.PLAYING:
+						break
+					if not m.eras.gate.is_empty():
+						var x := float(m.eras.gate["x"])
+						m.player_x = x if way == "through" else (x + 120.0 if x < 270.0 else x - 120.0)
+						m.player_vx = 0.0
+					m._process(DT)
+					if m.eras.here != "":
+						been += 1
+						ok(m.style_mode == id, "you see it") if m.style_mode != id else null
+						ok(m.folk.folk.is_empty() and m.emergency_scenes.is_empty(), "nobody from today") if not m.folk.folk.is_empty() else null
+					elif been > 0:
+						back = true
+					if i % 40 == 0:
+						m.queue_redraw()
+				if way == "through":
+					ok(been > 60 * 18 and been < 60 * 27 and back and m.style_mode == look, "%s %d: %.0f seconds there, and back to today" % [id, run, been / 60.0])
+				else:
+					ok(been == 0 and m.eras.gate.is_empty() and m.style_mode == look, "%s %d: missed, and nothing happens" % [id, run])
+				ok(m.repairs == 0, "%s: without repairs" % id)
+				done(m)
+		for cut: String in ["die", "home", "pause", "numbers", "junk", "boss", "restart", "leg"]:
+			var m := game(4)
+			m.save.data["levels"] = "3".repeat(12)
+			m._pick_level(10)
+			m._start_run(4, false, cut == "leg")
+			steps(m, 3.0)
+			var today: String = m.style_mode
+			m.eras.go(id)
+			steps(m, 1.0)
+			match cut:
+				"die": m._begin_dying(true, "OUT")
+				"home": m._go_home()
+				"pause":
+					m._pause()
+					steps(m, 1.0)
+					m._resume()
+				"numbers": m.eras.t = NAN
+				"junk": m.eras.gate = {"id": "NOWHERE", "x": NAN}
+				"boss": m.distance = m.stage_len * 0.9
+				"restart": m._start_run(5)
+				"leg": m._next_leg()
+			steps(m, 2.0)
+			m.queue_redraw()
+			ok(m.repairs == 0 and is_finite(m.player_x) and GD.STYLES.has(m.style_mode), "%s survives %s" % [id, cut])
+			if cut in ["home", "boss", "restart", "leg", "numbers"]:
+				ok(m.eras.here == "" and not m.style_mode in m.Eras.TIMES, "%s: today again after %s (%s, was %s)" % [id, cut, m.style_mode, today])
+			done(m)

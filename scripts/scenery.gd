@@ -20,6 +20,11 @@ const PROPS := {
 	"lake": {"acacia": 32, "baobab": 14, "hut": 10, "bush": 30, "rock": 14},
 	"savanna": {"acacia": 36, "baobab": 10, "bush": 26, "zebra": 18, "giraffe": 10},
 	"tunnel": {"weed": 100},
+	"molten": {"lava": 60, "vent": 40},
+	"dino": {"tree": 38, "fern": 34, "longneck": 14, "egg": 14},
+	"kingdom": {"tower": 22, "hut": 30, "acacia": 26, "cow": 22},
+	"dome": {"dome": 34, "tree": 40, "mast": 26},
+	"crystal": {"crystal": 66, "orb": 34},
 	"city": {"palm_small": 40, "roof": 44, "bush": 16},
 }
 const INK := Color("#1a2340")
@@ -67,6 +72,22 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 			for i in 2:
 				_edge(pal["sand_dune"].darkened(0.05 * float(i + 1)), m.ROAD_LEFT - 52.0 - 34.0 * float(i), 15.0, 0.012, float(i) * 1.7, wb)
 			_grass(pal, wb)
+		"molten", "crystal":
+			for i in 3:
+				_edge(pal["rock"].lerp(pal["rock_dark"], float(i) / 2.0), m.ROAD_LEFT - 50.0 - 26.0 * float(i), 13.0, 0.026, float(i) * 2.0, wb)
+		"dino":
+			for i in 3:
+				_edge(pal["palm_dark"].darkened(0.1 * float(i)), m.ROAD_LEFT - 66.0 - 22.0 * float(i), 13.0, 0.042, float(i) * 2.1, wb)
+		"kingdom": # a dry stone wall, laid without mortar
+			for i in 2:
+				_edge(pal["sand_dune"].darkened(0.05 * float(i + 1)), m.ROAD_LEFT - 62.0 - 34.0 * float(i), 15.0, 0.012, float(i) * 1.7, wb)
+			m.strip(m.ROAD_LEFT - 22.0, 11.0, pal["rock_dark"], wb)
+			for y: float in _rows(16.0, wb):
+				var odd := absi(int(roundf((y - m.coast_phase) / 16.0))) % 2
+				m.draw_rect(Rect2(m.ROAD_LEFT - 21.0 + m.bend_at(y + 7.0) + 2.0 * float(odd), y + 1.0, 8.0, 13.0), pal["rock"])
+		"dome": # a clean path with a green line
+			m.strip(m.ROAD_LEFT - 32.0, 20.0, pal["sand_wet"], wb)
+			m.strip(m.ROAD_LEFT - 24.0, 3.0, pal["palm_leaf"], wb)
 		"meadow": # mown stripes
 			_stripes(pal["sand_dune"], 96.0, wb, m.ROAD_LEFT + 60.0)
 		"cliff": # a rock face in layers, lit from the sea
@@ -131,6 +152,10 @@ func draw_right(pal: Dictionary, wb: Rect2) -> void:
 			_hippos(pal, wb)
 		"lake":
 			_drowned(wb)
+		"molten", "crystal":
+			_blobs(pal, wb, 260.0, 44.0, 13.0, pal["rock_dark"], true)
+		"dino":
+			_blobs(pal, wb, 380.0, 44.0, 12.0, pal["rock"], true)
 		"cliff", "city": # a low wall between the road and the drop
 			var stone: Color = pal["wall"]
 			m.strip(x - 2.0, 15.0, stone.darkened(0.45), wb)
@@ -354,6 +379,68 @@ func draw_prop(kind: String, at: Vector2, sc: float, item: Dictionary, pal: Dict
 				for j in 5:
 					line.append(at + Vector2(-8.0 + 8.0 * float(k) + sin(m.wave_time * 1.4 + float(j) * 0.8 + float(k)) * float(j) * 1.3, 12.0 - float(j) * 8.0) * sc)
 				m.draw_polyline(line, dark if k % 2 else leaf, 4.0 * sc)
+		"vent":
+			var glow := 0.5 + 0.5 * sin(m.wave_time * 2.2 + float(item["rot"]) * 3.0)
+			m.draw_circle(at, 15.0 * sc, pal["rock_dark"])
+			m.draw_circle(at, (8.0 + 3.0 * glow) * sc, pal["ocean_mid"])
+			m.draw_circle(at, (4.0 + 2.0 * glow) * sc, pal["foam"])
+		"fern":
+			m.draw_circle(at + Vector2(5.0, 6.0) * sc, 13.0 * sc, shade)
+			for k in 8:
+				var a := TAU * float(k) / 8.0 + float(item["rot"])
+				var tip := at + Vector2.from_angle(a) * 19.0 * sc
+				m.draw_line(at, tip, dark if k % 2 else leaf, 5.0 * sc)
+				m.draw_circle(tip, 3.0 * sc, leaf.lightened(0.15))
+		"longneck": # it only eats leaves
+			var turn := Transform2D(sin(m.wave_time * 0.5 + float(item["rot"])) * 0.18 + 0.5, at)
+			var hide := Color("#7d8fa3") if int(item["fronds"]) == 6 else Color("#b08a5a")
+			m.draw_circle(at + Vector2(7.0, 9.0) * sc, 19.0 * sc, shade)
+			m.draw_colored_polygon(turn * PackedVector2Array([Vector2(-9, 12) * sc, Vector2(9, 12) * sc, Vector2(0, 52) * sc]), hide)
+			m.draw_circle(at, 18.0 * sc, INK)
+			m.draw_circle(at, 16.0 * sc, hide)
+			m.draw_line(turn * (Vector2(0, -10) * sc), turn * (Vector2(6, -46) * sc), INK, 12.0 * sc)
+			m.draw_line(turn * (Vector2(0, -8) * sc), turn * (Vector2(6, -45) * sc), hide, 8.0 * sc)
+			m.draw_circle(turn * (Vector2(6, -49) * sc), 7.5 * sc, INK)
+			m.draw_circle(turn * (Vector2(6, -49) * sc), 5.6 * sc, hide.lightened(0.12))
+			for k in 4:
+				m.draw_circle(turn * (Vector2(-5.0 + 4.0 * float(k % 3), -7.0 + 5.0 * float(k)) * sc), 2.6 * sc, hide.darkened(0.2))
+		"egg": # a nest
+			m.draw_circle(at, 12.0 * sc, Color("#7a5a36"))
+			m.draw_circle(at, 8.5 * sc, Color("#5a4026"))
+			for p: Vector2 in [Vector2(-3, -2), Vector2(4, -1), Vector2(0, 4)]:
+				m.draw_circle(at + p * sc, 3.6 * sc, Color("#fff3d6"))
+		"tower": # a round stone tower, broad at the foot
+			m.draw_circle(at + Vector2(8.0, 9.0) * sc, 20.0 * sc, shade)
+			for k in 4:
+				m.draw_circle(at, (20.0 - 4.4 * float(k)) * sc, pal["rock_dark"])
+				m.draw_circle(at, (18.4 - 4.4 * float(k)) * sc, pal["rock"].lightened(0.06 * float(k)))
+			for k in 14:
+				m.draw_circle(at + Vector2.from_angle(TAU * float(k) / 14.0) * 16.2 * sc, 1.4 * sc, pal["rock_dark"])
+		"dome":
+			m.draw_circle(at + Vector2(6.0, 8.0) * sc, 20.0 * sc, shade)
+			m.draw_circle(at, 20.0 * sc, Color("#ffffff"))
+			m.draw_circle(at, 17.5 * sc, Color("#8fdcea"))
+			for p: Vector2 in [Vector2(-6, 3), Vector2(5, 5), Vector2(1, -6)]:
+				m.draw_circle(at + p * sc, 6.0 * sc, leaf)
+			m.draw_arc(at, 12.0 * sc, PI * 1.05, PI * 1.5, 8, Color(1, 1, 1, 0.85), 3.0 * sc)
+		"mast": # a windmill
+			m.draw_line(at + Vector2(9.0, 11.0) * sc, at + Vector2(3.0, 4.0) * sc, shade, 4.0)
+			for k in 3:
+				m.draw_line(at, at + Vector2.from_angle(m.wave_time * 1.8 + TAU * float(k) / 3.0) * 21.0 * sc, Color("#ffffff"), 4.0 * sc)
+			m.draw_circle(at, 4.0 * sc, Color("#ff6b4a"))
+		"crystal":
+			var tint: Color = [Color("#7fe0d8"), Color("#ff9ad0"), Color("#ffd98a")][int(item["fronds"]) % 3]
+			m.draw_circle(at + Vector2(5.0, 7.0) * sc, 13.0 * sc, shade)
+			for p: Vector3 in [Vector3(-9, 3, 0.7), Vector3(9, 4, 0.6), Vector3(0, 0, 1.0)]:
+				var foot := at + Vector2(p.x, p.y) * sc
+				var tall := 27.0 * p.z * sc
+				m.draw_colored_polygon(PackedVector2Array([foot + Vector2(-6.0 * p.z * sc, 0.0), foot + Vector2(0.0, -tall), foot + Vector2(0.0, 6.0 * sc)]), tint)
+				m.draw_colored_polygon(PackedVector2Array([foot + Vector2(6.0 * p.z * sc, 0.0), foot + Vector2(0.0, -tall), foot + Vector2(0.0, 6.0 * sc)]), tint.darkened(0.25))
+		"orb":
+			var up := sin(m.wave_time * 1.3 + float(item["rot"])) * 4.0
+			m.draw_circle(at + Vector2(4.0, 14.0) * sc, 8.0 * sc, shade)
+			m.draw_circle(at + Vector2(0.0, up), 14.0 * sc, Color(1.0, 0.75, 0.9, 0.25))
+			m.draw_circle(at + Vector2(0.0, up), 8.0 * sc, Color("#ffe0f4"))
 		"camel":
 			var turn := Transform2D(float(item["rot"]), at)
 			_box(turn, Rect2(-11.0 * sc + 3.0, -4.0 * sc + 4.0, 22.0 * sc, 9.0 * sc), shade)
