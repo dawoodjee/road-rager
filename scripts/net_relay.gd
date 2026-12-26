@@ -57,7 +57,8 @@ func poll(delta: float) -> void:
 		WebSocketPeer.STATE_OPEN:
 			if not _asked:
 				_asked = true
-				_ws.set_no_delay(true)
+				if not OS.has_feature("web"): # a browser decides that itself, and says so as an error
+					_ws.set_no_delay(true)
 				_ws.send_text(("ANY %d" if seeking else "LOOK %d") % _version if anyone else "NEW" if is_host else "JOIN " + code)
 			_here += delta
 			if anyone and status == Status.WAITING and _here > HERE_EVERY:

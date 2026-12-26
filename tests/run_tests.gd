@@ -10,6 +10,8 @@ const SaveManager := preload("res://scripts/save_manager.gd")
 const FakeLink := preload("res://tests/fake_link.gd")
 const DT := 1.0 / 60.0
 
+const NOWHERE := "ws://127.0.0.1:9"
+
 var fails := 0
 var checks := 0
 var suite := ""
@@ -19,6 +21,7 @@ func _initialize() -> void:
 	suite = OS.get_environment("SUITE")
 	shard = int(OS.get_environment("SHARD"))
 	load("res://scripts/duel.gd").lan_targets.assign(["127.0.0.1:9"])
+	OS.set_environment("RR_RELAY", NOWHERE) # tests never call the real server
 	await process_frame
 	match suite:
 		"save": test_save()
@@ -572,13 +575,14 @@ func test_rules() -> void:
 
 	# In a browser there is no Wi-Fi search, so 2P hides until the relay is there
 	OS.set_environment("RR_NO_WIFI", "1")
+	OS.set_environment("RR_RELAY", "off")
 	m = game()
 	m.duel.open_lobby()
 	ok(not m.duel.available() and m.state == m.State.TITLE, "browser without a relay stays on the title")
-	OS.set_environment("RR_RELAY", "ws://127.0.0.1:9")
+	OS.set_environment("RR_RELAY", NOWHERE)
 	m.duel.open_lobby()
 	ok(m.state == m.State.LOBBY and m.duel.phase == m.duel.Phase.ONLINE, "browser with a relay goes straight to online")
-	OS.unset_environment("RR_RELAY")
+	OS.set_environment("RR_RELAY", NOWHERE)
 	OS.unset_environment("RR_NO_WIFI")
 	done(m)
 
@@ -744,7 +748,7 @@ func test_layout() -> void:
 		m.updates = null
 		m.on_web = false
 		# Two-player screens
-		OS.set_environment("RR_RELAY", "ws://127.0.0.1:9")
+		OS.set_environment("RR_RELAY", NOWHERE)
 		m.duel.open_lobby()
 		for ph in [m.duel.Phase.CHOOSE, m.duel.Phase.WIFI, m.duel.Phase.ONLINE, m.duel.Phase.CODE, m.duel.Phase.TYPE, m.duel.Phase.MEET, m.duel.Phase.SEEK]:
 			m.duel.link = null

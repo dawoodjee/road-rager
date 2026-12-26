@@ -18,7 +18,7 @@ const LobbyUI := preload("res://scripts/lobby_ui.gd")
 const Share := preload("res://scripts/share.gd")
 
 const SITE := "example.com/games/rager/play" # the playable web game. The landing page is one step up, at /games/rager.
-const ONLINE_READY := false # turn on once the relay answers at SITE/relay. Off hides ONLINE.
+const ONLINE_READY := true # The relay answers at SITE/relay. Off hides ONLINE.
 const PROTOCOL := 5
 const TOP_SPEED := {"EV": 327.0, "GAS": 341.0} # closer than solo. EVs launch harder, gas runs faster.
 const CATCH_UP := 16.0 # most extra speed for the player behind
@@ -93,7 +93,7 @@ func connected() -> bool:
 func relay_url() -> String:
 	var env := OS.get_environment("RR_RELAY")
 	if env != "":
-		return env
+		return "" if env == "off" else env
 	return "wss://" + SITE + "/relay" if ONLINE_READY else ""
 
 # Browsers cannot look for games on the Wi-Fi, so there only the relay works.

@@ -15,7 +15,8 @@ location /games/rager/play/relay {
 }
 ```
 
-- Then check `SITE` in `scripts/duel.gd`, set `ONLINE_READY` to `true` and rebuild. The game dials `wss://SITE/relay`. ONLINE appears in the game.
+- The game dials `wss://SITE/relay` (`SITE` in `scripts/duel.gd`). `ONLINE_READY := false` hides ONLINE.
+- Whole races through the live relay: `tests/live_race.gd`.
 
 Limits: 500 waiting codes, 1200 connections, 150 packets a second per player, 2 KB per packet.
 
