@@ -196,7 +196,7 @@ func _draw_wave() -> void:
 # A long body that rolls through the water, with the head of a fish.
 func _draw_nyami() -> void:
 	var up := clampf(minf(t * 1.6, (float(STAY["nyami"]) - t) * 1.6), 0.0, 1.0)
-	if up <= 0.0:
+	if up <= 0.08: # too small to draw
 		return
 	var scale := Color("#1f7a6d")
 	for i in range(15, -1, -1):

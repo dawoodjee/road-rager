@@ -43,6 +43,7 @@ func _initialize() -> void:
 		"missile": test_missile()
 		"verge": test_verge()
 		"guests": test_guests()
+		"goals": test_goals()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2169,3 +2170,41 @@ func test_guests() -> void:
 	ok(g[0].guests.next == "" and g[1].guests.next == "", "no visitors with a friend")
 	for m in g:
 		done(m)
+
+# One goal on every road, a medal when it is met, kept for good.
+func test_goals() -> void:
+	for i in GD.LEVELS.size():
+		var goal: Dictionary = GD.LEVELS[i].get("goal", {})
+		var text: String = GD.goal_text(goal)
+		ok(not goal.is_empty() and text.length() <= 34, "road %d: %s" % [i + 1, text])
+		for met: bool in [true, false]:
+			var m := game(3)
+			m.save.data["levels"] = "3".repeat(12)
+			m.save.data["medals"] = ""
+			m._pick_level(i)
+			m._start_run(3)
+			m.hearts = float(goal.get("life", 1.0)) if met or not goal.has("life") else float(goal["life"]) - 0.2
+			m.run_time = float(goal.get("time", 50.0)) - 1.0 if met or not goal.has("time") else float(goal["time"]) + 1.0
+			m.energy = 0.0
+			m.near_misses = 0
+			m.score = int(goal.get("points", 0)) if met else 0
+			m._finish_run(true, "FINISH!")
+			ok(m.medal == met and m.save.has_medal(i) == met, "road %d: medal %s" % [i + 1, met])
+			if met: # a worse race later does not take it away
+				m._start_run(3)
+				ok(not m.medal, "a new race starts without it")
+				m._finish_run(false, "OUT")
+				ok(not m.medal and m.save.has_medal(i) and not m.save.has_medal(i + 1), "road %d: the medal stays" % (i + 1))
+			done(m)
+	var e := game(3)
+	e._start_endless() if e.has_method("_start_endless") else null
+	e.endless = true
+	e.level_rules = GD.LEVELS[0]
+	e._finish_run(true, "FINISH!")
+	ok(not e.medal, "no medals in endless")
+	done(e)
+	var s := SaveManager.new("user://gl/")
+	for junk: String in ["", "x9-", "1".repeat(199), "01"]:
+		s.data["medals"] = junk
+		s.give_medal(3)
+		ok(s.has_medal(3) and not s.has_medal(-1) and not s.has_medal(500) and s.data["medals"].length() <= 200, "odd medals '%s' are fine" % junk.left(5))

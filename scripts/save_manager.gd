@@ -30,6 +30,7 @@ const DEFAULTS := {
 	"stages_cleared": 0,
 	"level": 0, # the one picked last
 	"levels": "", # stars per level, one digit each
+	"medals": "", # one digit per level: 1 when its goal is met
 	"nitro_left": true,
 	"total_near_misses": 0,
 	"total_takedowns": 0,
@@ -192,6 +193,15 @@ func set_level_stars(i: int, count: int) -> void:
 		all += str(maxi(level_stars(k), clampi(count, 0, 3)) if k == i else level_stars(k))
 	data["levels"] = all
 
+func has_medal(i: int) -> bool:
+	return i >= 0 and (data["medals"] as String).substr(i, 1) == "1"
+
+func give_medal(i: int) -> void:
+	var all := ""
+	for k in maxi(i + 1, mini(200, (data["medals"] as String).length())):
+		all += "1" if k == i or has_medal(k) else "0"
+	data["medals"] = all
+
 func record_run(run: Dictionary) -> Dictionary:
 	var cleared := bool(run["cleared"])
 	var score := int(run["score"])
@@ -212,6 +222,8 @@ func record_run(run: Dictionary) -> Dictionary:
 	if cleared:
 		if level >= 0:
 			set_level_stars(level, int(run["stars"]))
+			if bool(run.get("medal", false)):
+				give_medal(level)
 		_add("stages_cleared", 1)
 		var prev := int(data["best_time_ms"])
 		if prev == 0 or int(run["time_ms"]) < prev:

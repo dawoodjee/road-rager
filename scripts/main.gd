@@ -130,6 +130,7 @@ var slowmo_timer := 0.0 # real seconds left of slow motion
 var _golden_pal := {}
 var _golden_at := -1.0
 var stars: Array[bool] = [false, false, false] # finish, boss, hearts
+var medal := false # met the goal of this road
 var on_web := OS.has_feature("web")
 var car_scale := 1.0 # only for cars drawn on menus
 var intro := 0.0 # seconds left of the start-up drive
@@ -560,6 +561,7 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	roll_dist = 0.0
 	slowmo_timer = 0.0
 	stars = [false, false, false]
+	medal = false
 	last_pickup_dist = 0.0
 	next_emergency_dist = 1350.0
 	boss_intro_done = false
@@ -1375,6 +1377,7 @@ func _finish_run(cleared: bool, reason := "") -> void:
 	if cleared:
 		score += int(energy * 25.0) + near_misses * 75 + int(hearts * 150.0)
 		sfx.play_win()
+		medal = not endless and GameData.goal_met(level_rules.get("goal", {}), score, run_time, hearts)
 	last_run_summary = save.record_run({
 		"cleared": cleared,
 		"car_id": car_id,
@@ -1386,6 +1389,7 @@ func _finish_run(cleared: bool, reason := "") -> void:
 		"takedowns": takedowns,
 		"energy_pct": energy,
 		"stars": stars.count(true),
+		"medal": medal,
 		"endless": endless,
 		"level": level if not level_rules.is_empty() and not endless else -1,
 	})
@@ -3703,14 +3707,16 @@ func _draw_boss_intro_modal() -> void:
 func _draw_story() -> void:
 	if endless or duel.versus or run_time > STORY_TIME or takedown_banner_timer > 0.0:
 		return
-	var lines: Array = level_rules.get("story", [])
+	var lines: Array = (level_rules.get("story", []) as Array).duplicate()
+	if level_rules.has("goal"):
+		lines.append(GameData.goal_text(level_rules["goal"]))
 	var typed := int((run_time - 0.5) * 24.0)
 	var a := clampf((STORY_TIME - run_time) / 0.5, 0.0, 1.0)
 	for i in lines.size():
 		var line := str(lines[i])
 		if typed > 0:
 			var full := _hud_h() + 60.0 + 30.0 * float(i)
-			_say(Vector2(30.0, full), line.left(typed), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(CREAM if i == 0 else SUN, a), true)
+			_say(Vector2(30.0, full), line.left(typed), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(TEAL.lightened(0.35) if line.begins_with("GOAL") else (CREAM if i == 0 else SUN), a), true)
 		typed -= line.length() + 6
 
 func _draw_takedown_banner() -> void:
@@ -4095,6 +4101,8 @@ func _draw_map() -> void:
 		_pixel_box(box.grow(-2.0), CORAL if won == 0 else TEAL, INK, 3.0)
 		_say(Vector2(box.position.x, p.y + 3.0), str(i + 1), HORIZONTAL_ALIGNMENT_CENTER, 46.0, 18, CREAM)
 		_draw_level_stars(p.x, p.y + 11.0, won, 4.5)
+		if save.has_medal(i):
+			_draw_medal(p + Vector2(19.0, -19.0), 9.0, true)
 
 	# The stop you are at, in the open Atlantic
 	var lv: Dictionary = GameData.LEVELS[level]
@@ -4103,6 +4111,9 @@ func _draw_map() -> void:
 	_say(Vector2(16.0, cy + 134.0), str(lv["name"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, CREAM, true)
 	_draw_star(26.0, cy + 160.0, 10.0, true)
 	_say(Vector2(44.0, cy + 167.0), "%d/%d" % [total, GameData.LEVELS.size() * 3], HORIZONTAL_ALIGNMENT_LEFT, 150.0, 18, CREAM, true)
+	var goal := GameData.goal_text(lv["goal"])
+	_draw_medal(Vector2(W * 0.5 - float(goal.length()) * 6.0 - 22.0, cy + 278.0), 11.0, save.has_medal(level))
+	_say(Vector2(0.0, cy + 285.0), goal, HORIZONTAL_ALIGNMENT_CENTER, W, 15, CREAM, true)
 	_draw_button("title", Rect2(56.0, cy + 318.0, 150.0, 70.0), "BACK", INK_SOFT, CREAM, INK, 22)
 	_draw_button("endless", Rect2(222.0, cy + 318.0, 262.0, 70.0), "ENDLESS", CORAL, CREAM, INK, 30)
 	if int(save.data["best_endless_m"]) > 0:
@@ -4202,7 +4213,12 @@ func _draw_result_overlay() -> void:
 	draw_rect(_full_rect(), Color(INK, 0.6))
 	if duel.versus:
 		won = duel.verdict != "LOSE"
-	_pixel_box(Rect2(46.0, cy - 268.0, W - 92.0, 520.0), INK, SUN if won else CORAL)
+	var goal: Dictionary = {} if endless or duel.versus else level_rules.get("goal", {})
+	_pixel_box(Rect2(46.0, cy - 268.0, W - 92.0, 520.0 if goal.is_empty() else 556.0), INK, SUN if won else CORAL)
+	if not goal.is_empty():
+		var text := GameData.goal_text(goal)
+		_draw_medal(Vector2(W * 0.5 + 10.0 - float(text.length()) * 6.0 - 20.0, cy + 255.0), 13.0, medal and result_time > 1.2)
+		_say(Vector2(86.0, cy + 262.0), text, HORIZONTAL_ALIGNMENT_CENTER, W - 152.0, 15, SUN if medal else MIST)
 
 	var title: String = duel.result_title() if duel.versus else "FINISH!" if won else (fail_reason if fail_reason != "" else "OUT")
 	if not duel.versus:
@@ -4254,6 +4270,15 @@ func _draw_star(cx: float, cy: float, r: float, lit: bool) -> void:
 	draw_colored_polygon(pts, Color("#facc15") if lit else Color(0.16, 0.21, 0.3))
 	pts.append(pts[0])
 	draw_polyline(pts, Color("#fef08a") if lit else Color(0.3, 0.37, 0.48), 1.6)
+
+# A coin on a ribbon.
+func _draw_medal(c: Vector2, r: float, lit: bool) -> void:
+	var tail := CORAL if lit else INK_SOFT
+	draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.8, -r * 1.6), c + Vector2(-r * 0.1, -r * 1.6), c + Vector2(r * 0.5, 0.0), c + Vector2(-r * 0.3, 0.0)]), tail)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(r * 0.8, -r * 1.6), c + Vector2(r * 0.1, -r * 1.6), c + Vector2(-r * 0.5, 0.0), c + Vector2(r * 0.3, 0.0)]), tail.darkened(0.15))
+	draw_circle(c, r + 2.0, INK)
+	draw_circle(c, r, SUN if lit else Color("#46527a"))
+	draw_circle(c, r * 0.55, Color("#ffe49a") if lit else INK_SOFT)
 
 # What earns each star: chequered flag, boss skull-car, three hearts.
 func _draw_star_goal(i: int, cx: float, cy: float, col: Color) -> void:

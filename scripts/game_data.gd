@@ -652,19 +652,33 @@ const LEG := 3000.0 # metres to the next road in endless mode
 # "bends" is the shape of the road: how far it swings to the side and how long that takes, twice, in pixels.
 # Optional: cars (extra cars at once), oil (share of hazards that are oil), heavy and hot (how common trucks and hotheads are), cast (which cars drive here).
 const LEVELS := [
-	{"name": "SUNNY MILE", "place": "LESSON 1", "look": "VECTOR", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0, "story": ["JUSTICE RAGER JR CANNOT DRIVE.", "SO HE PLAYS A VIDEO GAME."]},
-	{"name": "PIXEL PIER", "place": "LESSON 2", "look": "PIXEL", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
-	{"name": "NIGHT SWIM", "place": "LESSON 3", "look": "SYNTH", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0, "who": "ufo"},
-	{"name": "OLD SCHOOL", "place": "LESSON 4", "look": "CLASSIC", "lands": ["CLASSIC", "BRIDGE", "WOODS"], "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic", "story": ["LAST LESSON, FROM 1984.", "AFTER THIS, REAL ROADS."]},
-	{"name": "CLIFF HANGER", "place": "CHAPMAN'S PEAK", "at": Vector2(18.4, -33.9), "look": "PEAK", "bends": [28.0, 1700.0, 10.0, 760.0], "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0},
-	{"name": "DEEP GREEN", "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0, "who": "blaze"},
-	{"name": "WET ROAD", "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92, "story": ["THEY SAID IT IS ALL IN THE CLOUD.", "NOW IT IS RAINING."]},
-	{"name": "TRUCK DAY", "place": "TOFO BEACH", "at": Vector2(35.4, -23.9), "look": "COCO", "bends": [32.0, 4200.0, 0.0, 900.0], "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "heavy": 0.5},
-	{"name": "HOT HEADS", "place": "DIANI BEACH", "at": Vector2(39.5, -4.5), "look": "WHITE", "bends": [22.0, 3300.0, 6.0, 1200.0], "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0, "hot": 0.8},
-	{"name": "BLACK ROCK", "place": "TADJOURA", "at": Vector2(43.0, 11.7), "look": "LAVA", "bends": [26.0, 1500.0, 9.0, 830.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0, "who": "blaze", "story": ["THE ROCK HERE WAS ON FIRE ONCE.", "SOMEONE STILL IS."]},
-	{"name": "RUSH HOUR", "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1, "who": "ufo"},
-	{"name": "LAST COAST", "place": "ALEXANDRIA", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "bends": [36.0, 5000.0, 0.0, 900.0], "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
+	{"name": "SUNNY MILE", "goal": {"life": 4.0}, "place": "LESSON 1", "look": "VECTOR", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0, "story": ["JUSTICE RAGER JR CANNOT DRIVE.", "SO HE PLAYS A VIDEO GAME."]},
+	{"name": "PIXEL PIER", "goal": {"points": 20000}, "place": "LESSON 2", "look": "PIXEL", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
+	{"name": "NIGHT SWIM", "goal": {"time": 60.0}, "place": "LESSON 3", "look": "SYNTH", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0, "who": "ufo"},
+	{"name": "OLD SCHOOL", "goal": {"points": 26000, "life": 3.0}, "place": "LESSON 4", "look": "CLASSIC", "lands": ["CLASSIC", "BRIDGE", "WOODS"], "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic", "story": ["LAST LESSON, FROM 1984.", "AFTER THIS, REAL ROADS."]},
+	{"name": "CLIFF HANGER", "goal": {"time": 71.0}, "place": "CHAPMAN'S PEAK", "at": Vector2(18.4, -33.9), "look": "PEAK", "bends": [28.0, 1700.0, 10.0, 760.0], "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0},
+	{"name": "DEEP GREEN", "goal": {"points": 29000}, "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0, "who": "blaze"},
+	{"name": "WET ROAD", "goal": {"life": 4.0}, "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92, "story": ["THEY SAID IT IS ALL IN THE CLOUD.", "NOW IT IS RAINING."]},
+	{"name": "TRUCK DAY", "goal": {"points": 31000, "time": 85.0}, "place": "TOFO BEACH", "at": Vector2(35.4, -23.9), "look": "COCO", "bends": [32.0, 4200.0, 0.0, 900.0], "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "heavy": 0.5},
+	{"name": "HOT HEADS", "goal": {"points": 35000}, "place": "DIANI BEACH", "at": Vector2(39.5, -4.5), "look": "WHITE", "bends": [22.0, 3300.0, 6.0, 1200.0], "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0, "hot": 0.8},
+	{"name": "BLACK ROCK", "goal": {"life": 3.0}, "place": "TADJOURA", "at": Vector2(43.0, 11.7), "look": "LAVA", "bends": [26.0, 1500.0, 9.0, 830.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0, "who": "blaze", "story": ["THE ROCK HERE WAS ON FIRE ONCE.", "SOMEONE STILL IS."]},
+	{"name": "RUSH HOUR", "goal": {"time": 106.0}, "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1, "who": "ufo"},
+	{"name": "LAST COAST", "goal": {"points": 40000, "life": 3.0}, "place": "ALEXANDRIA", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "bends": [36.0, 5000.0, 0.0, 900.0], "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
 ]
+
+# The extra goal of a road, worth a medal. Set from 16 test races on each: about one driver in three makes it.
+static func goal_text(goal: Dictionary) -> String:
+	var parts: Array[String] = []
+	if goal.has("points"):
+		parts.append("%d POINTS" % int(goal["points"]))
+	if goal.has("time"):
+		parts.append("%d SECONDS" % int(goal["time"]))
+	if goal.has("life"):
+		parts.append("%d%% LIFE" % int(float(goal["life"]) * 20.0))
+	return "GOAL: " + " + ".join(parts)
+
+static func goal_met(goal: Dictionary, points: int, time: float, life: float) -> bool:
+	return not goal.is_empty() and points >= int(goal.get("points", 0)) and time <= float(goal.get("time", INF)) and life >= float(goal.get("life", 0.0)) - 0.001
 
 # What the boss card says, from the first boss to the last.
 const BOSS_GRADES: Array[String] = ["EASY", "TOUGH", "MEAN", "BRUTAL", "INSANE"]
