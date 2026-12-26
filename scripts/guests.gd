@@ -51,6 +51,10 @@ func clear() -> void:
 
 func plan_ahead() -> void:
 	next = ""
+	if m.level_rules.has("guest") and not m.duel.versus and not m.endless: # this road has its own
+		next = str(m.level_rules["guest"])
+		at_share = 0.42
+		return
 	if m.duel.versus or (not m.endless and m.level < 4) or dice.randf() > ODDS:
 		return
 	next = str(["nyami", "bird", "time", "pothole", "gravity", "spider", "toko"][dice.randi_range(0, 6)])

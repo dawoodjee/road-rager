@@ -569,6 +569,103 @@ const STYLES := {
 		"rock_dark": Color("#352d33"),
 		"rough": 0.8,
 	},
+	"GORGE": {
+		"label": "GORGE",
+		"sand": Color("#8f9a58"),
+		"sand_dune": Color("#7d8a4c"),
+		"sand_wet": Color("#a08a5c"),
+		"water_shallow": Color("#8fd0b4"),
+		"ocean_mid": Color("#4aa79a"),
+		"ocean_azure": Color("#2f8288"),
+		"ocean_deep": Color("#256a74"),
+		"foam": Color("#f1fbf4"),
+		"road": Color("#4d4a4a"),
+		"road_shoulder": Color("#3b3939"),
+		"lane": Color("#fff4e0"),
+		"palm_leaf": Color("#6f9a4a"),
+		"palm_dark": Color("#4a7038"),
+		"palm_trunk": Color("#6b4a30"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(0.8, 0.88, 0.96, 0.35),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+		"land": "gorge",
+		"rock": Color("#9a6a4a"),
+		"rock_dark": Color("#5f4034"),
+		"golden": true,
+		"rough": 1.4,
+	},
+	"KARIBA": {
+		"label": "LAKE",
+		"sand": Color("#c9b06a"),
+		"sand_dune": Color("#b89d58"),
+		"sand_wet": Color("#a5854c"),
+		"water_shallow": Color("#9fdcc8"),
+		"ocean_mid": Color("#5fb9bd"),
+		"ocean_azure": Color("#3a93a8"),
+		"ocean_deep": Color("#2c7690"),
+		"foam": Color("#f6fffb"),
+		"road": Color("#504d4c"),
+		"road_shoulder": Color("#3e3b3b"),
+		"lane": Color("#fff4e0"),
+		"palm_leaf": Color("#8a9a4a"),
+		"palm_dark": Color("#5f7038"),
+		"palm_trunk": Color("#6b4a30"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(0.8, 0.88, 0.96, 0.35),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+		"land": "lake",
+		"golden": true,
+		"rough": 0.4,
+	},
+	"SAVANNA": {
+		"label": "GAME PARK",
+		"sand": Color("#d8b566"),
+		"sand_dune": Color("#c9a354"),
+		"sand_wet": Color("#a9824a"),
+		"water_shallow": Color("#a8c48c"),
+		"ocean_mid": Color("#6fa58c"),
+		"ocean_azure": Color("#4a8780"),
+		"ocean_deep": Color("#3a6f70"),
+		"foam": Color("#eef6e4"),
+		"road": Color("#5a5048"),
+		"road_shoulder": Color("#463e38"),
+		"lane": Color("#fff4e0"),
+		"palm_leaf": Color("#93a04c"),
+		"palm_dark": Color("#667638"),
+		"palm_trunk": Color("#6b4a30"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(0.8, 0.88, 0.96, 0.35),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+		"land": "savanna",
+		"golden": true,
+		"rough": 0.35,
+	},
+	"TUNNEL": {
+		"label": "TUNNEL",
+		"sand": Color("#1d6f93"),
+		"sand_dune": Color("#1a6588"),
+		"sand_wet": Color("#8fe3ea"),
+		"water_shallow": Color("#2f93b4"),
+		"ocean_mid": Color("#237fa3"),
+		"ocean_azure": Color("#1b6a8f"),
+		"ocean_deep": Color("#14567a"),
+		"foam": Color("#cdf6fb"),
+		"road": Color("#3a4656"),
+		"road_shoulder": Color("#2c3644"),
+		"lane": Color("#e6fbff"),
+		"palm_leaf": Color("#3fae7a"),
+		"palm_dark": Color("#2a7f62"),
+		"palm_trunk": Color("#2a7f62"),
+		"hud_bg": Color(0.06, 0.1, 0.16, 0.86),
+		"hud_border": Color(0.8, 0.88, 0.96, 0.35),
+		"hud_text": Color("#f8fafc"),
+		"lamp_glow": false,
+		"land": "tunnel",
+		"rough": 0.3,
+	},
 	"REEF": {
 		"label": "REEF",
 		"sand": Color("#ecc08a"),
@@ -665,6 +762,29 @@ const LEVELS := [
 	{"name": "RUSH HOUR", "goal": {"time": 106.0}, "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1, "who": "ufo"},
 	{"name": "LAST COAST", "goal": {"points": 40000, "life": 3.0}, "place": "ALEXANDRIA", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "bends": [36.0, 5000.0, 0.0, 900.0], "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
 ]
+
+# Side trips off the coast road. "from" is the stop that opens one. In the save they come after all the stops, from place 12 on.
+# "herd": elephants cross. "guest": who always turns up, or nobody.
+const TRIPS := [
+	{"name": "RIVER GOD", "from": 6, "goal": {"points": 31500}, "place": "ZAMBEZI", "at": Vector2(26.4, -17.6), "look": "GORGE", "lands": ["GORGE", "KARIBA"], "bends": [30.0, 2300.0, 11.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "guest": "nyami"},
+	{"name": "ELEPHANT WALK", "from": 7, "goal": {"life": 4.0}, "place": "SOUTH LUANGWA", "at": Vector2(32.6, -13.0), "look": "SAVANNA", "bends": [32.0, 3100.0, 7.0, 1000.0], "length": 6000.0, "heat": [0.35, 0.75], "boss": 4.0, "herd": true},
+	{"name": "UNDER WATER", "from": 8, "goal": {"time": 92.0}, "place": "LAKE MWERU", "at": Vector2(26.3, -7.2), "look": "TUNNEL", "bends": [34.0, 3900.0, 5.0, 1250.0], "length": 6500.0, "heat": [0.5, 0.9], "boss": 5.0, "guest": ""},
+]
+
+static func road_count() -> int:
+	return LEVELS.size() + TRIPS.size()
+
+# A stop, or a side trip after the last stop.
+static func road(i: int) -> Dictionary:
+	i = clampi(i, 0, road_count() - 1)
+	return LEVELS[i] if i < LEVELS.size() else TRIPS[i - LEVELS.size()]
+
+static func is_trip(i: int) -> bool:
+	return i >= LEVELS.size()
+
+# 1 to 12 for the stops, A to C for the side trips.
+static func road_tag(i: int) -> String:
+	return "ABC"[clampi(i - LEVELS.size(), 0, 2)] if is_trip(i) else str(i + 1)
 
 # The extra goal of a road, worth a medal. Set from 16 test races on each: about one driver in three makes it.
 static func goal_text(goal: Dictionary) -> String:

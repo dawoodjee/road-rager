@@ -48,6 +48,7 @@ func _initialize() -> void:
 		"sprint": test_sprint()
 		"folk": test_folk()
 		"legends": test_legends()
+		"trips": test_trips()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2555,3 +2556,199 @@ func test_legends() -> void:
 			m.queue_redraw()
 			ok(m.repairs == 0 and is_finite(m.guests.legends.x + m.player_x), "%s survives %s" % [id, cut])
 			done(m)
+
+# Side trips: opened by a stop, with their own stars, and the coast road goes on as before.
+func test_trips() -> void:
+	var first: int = GD.LEVELS.size()
+	if shard > 0: # can each one be finished, and is its goal fair?
+		var i := first + shard - 1
+		var won := 0
+		var met := 0
+		var hearts := 0.0
+		var points: Array[int] = []
+		var times: Array[int] = []
+		var lives: Array[float] = []
+		var walks := 0
+		var bumps := 0
+		for run in 16:
+			var m := game(run, "pony_gt" if run % 2 else "volt_hatch")
+			m.save.data["levels"] = "3".repeat(first)
+			m._pick_level(i)
+			m._start_run(i * 50 + run)
+			var r := RandomNumberGenerator.new()
+			r.seed = run
+			var lane := 1
+			var t := 0
+			while m.state != m.State.WIN and m.state != m.State.EMPTY and t < 60 * 200:
+				if m.state == m.State.PLAYING:
+					if t % 28 == 0:
+						lane = pick_lane(m) if r.randf() < 0.8 else r.randi_range(0, 3)
+					steer(m, lane)
+					if m.boost >= 99.0 and r.randf() < 0.01:
+						m._try_activate_boost()
+				m._process(DT)
+				t += 1
+			ok(m.state == m.State.WIN or m.state == m.State.EMPTY, "side trip %d ends" % i)
+			ok(m.repairs == 0, "without repairs")
+			walks += m.herd.crossings
+			bumps += m.herd.bumps
+			if m.state == m.State.WIN:
+				won += 1
+				hearts += m.hearts
+				met += 1 if m.medal else 0
+				points.append(m.score)
+				times.append(int(m.run_time))
+				lives.append(snappedf(m.hearts, 0.1))
+			done(m)
+		points.sort()
+		times.sort()
+		lives.sort()
+		print("BOT trip %s: %d/16 finished, %.1f hearts, goal met %d, herds %d, bumps %d, points %s, times %s, life %s" % [GD.road_tag(i), won, hearts / maxf(1.0, won), met, walks, bumps, points, times, lives])
+		ok(won >= 10, "side trip %d can be finished (%d of 16)" % [i, won])
+		return
+
+	var m := game(3)
+	var s: Object = m.save
+	s.data["levels"] = "3".repeat(first)
+	for i in range(first, GD.road_count()):
+		var road: Dictionary = GD.road(i)
+		var from := int(road["from"])
+		s.data["levels"] = "3".repeat(from)
+		ok(not s.level_open(i), "%s is closed at first" % road["name"])
+		s.data["levels"] = "3".repeat(from) + "1"
+		ok(s.level_open(i) and s.level_open(from + 1), "%s opens after stop %d" % [road["name"], from + 1])
+		var before: String = s.data["levels"]
+		s.set_level_stars(i, 2)
+		ok(s.level_stars(i) == 2 and (s.data["levels"] as String).begins_with(before) and not s.level_open(from + 2), "its stars leave the coast alone")
+		ok(GD.STYLES.has(road["look"]) and GD.goal_text(road["goal"]).length() <= 34 and str(road["place"]).length() <= 14, "%s is complete" % road["name"])
+		for land: String in road.get("lands", []):
+			ok(GD.STYLES.has(land), "land " + land)
+		for j in i:
+			var apart: Vector2 = (m._level_spot(i) - m._level_spot(j)).abs()
+			ok(maxf(apart.x, apart.y) >= 44.0, "%s is far enough from road %d for a thumb (%s)" % [road["name"], j + 1, apart])
+		# Won: the result offers the map, and the arrows lead back to the coast
+		s.data["levels"] = "3".repeat(first)
+		m._pick_level(i)
+		ok(m.level == i, "picked")
+		m._start_run(3)
+		ok(is_equal_approx(m.stage_len, road["length"]) and m.style_mode == road["look"], "it is itself")
+		m.medal = false
+		m._finish_run(true, "FINISH!")
+		steps(m, 4.0)
+		m.queue_redraw()
+		ok(s.level_stars(i) >= 1 and m._next_stop() == -1 and not m.scenes.due(i), "stars, and no next stop")
+		m._go_home()
+		m._pick_level(m._beside(-1))
+		ok(m.level == from, "back goes to the stop it came from")
+		m._pick_level(i)
+		m._pick_level(m._beside(1))
+		ok(m.level == from + 1, "on goes to the stop after it")
+		m._pick_level(from)
+		s.data["levels"] = "3".repeat(first)
+		ok(m._new_trip() == i, "the result card tells you about it")
+		s.set_level_stars(i, 1)
+		ok(m._new_trip() == -1, "until you have driven it")
+	for junk: String in ["", "9", "3".repeat(200), "-----------------"]:
+		s.data["levels"] = junk
+		for i in GD.road_count() + 3:
+			var open: bool = s.level_open(i)
+			ok(not open or i < GD.road_count(), "odd saves are fine")
+	m.level = 99
+	m._repair()
+	ok(m.level == GD.road_count() - 1, "no such road")
+	done(m)
+	# Endless and two players never meet elephants
+	m = game(5)
+	m.save.data["levels"] = "3".repeat(first)
+	m._pick_level(first + 1)
+	m._start_run(5, false, true)
+	ok(m.herd.next == INF and m._road().has("place") and not m._road().has("herd"), "no elephants in endless")
+	m._start_run(5, true)
+	ok(m.herd.next == INF, "nor on the plain road")
+	done(m)
+
+	# Elephants: solid, harmless, and there is a way past
+	for way: String in ["still", "straight", "nitro", "wild", "round"]:
+		var harm := 0
+		var bumps := 0
+		var inside := 0
+		var under := 0
+		var stuck := 0
+		for run in 12:
+			var g := game(run)
+			g.save.data["levels"] = "3".repeat(first)
+			g._pick_level(first + 1)
+			g._start_run(run)
+			steps(g, 4.0)
+			g.herd.next = g.distance + (40.0 if way != "still" else 0.0)
+			var r := RandomNumberGenerator.new()
+			r.seed = run
+			var life: float = g.hearts
+			var slow := 0
+			var left := 0 # which way round, chosen once like a person does
+			for i in 60 * 14:
+				if not g.herd.busy():
+					left = 0
+				g.energy = 90.0
+				g.robots.plan.clear()
+				g.sprint.at_share = 2.0
+				g.guests.next = ""
+				g.hazard_timer = 99.0
+				g.next_service_dist = 1e6
+				if way != "wild" and i % 200 != 0:
+					g.spawn_timer = 99.0
+				g.rear_spawn_timer = 99.0
+				if way == "nitro":
+					g.boost = 100.0
+					g._try_activate_boost()
+				elif way == "wild" and i % 25 == 0:
+					g.player_vx = r.randf_range(-450.0, 450.0)
+				elif way == "round" and g.herd.busy():
+					var gap_l: float = float(g.herd.herd[-1]["x"]) - 20.0 - g.ROAD_LEFT
+					var gap_r: float = g.ROAD_RIGHT - float(g.herd.herd[0]["x"]) - 45.0
+					if left == 0:
+						left = 1 if gap_l + 90.0 > gap_r - 90.0 else -1
+					var to: float = g.ROAD_LEFT + gap_l * 0.5 if left == 1 else g.ROAD_RIGHT - gap_r * 0.5
+					g.player_vx = clampf((to - g.player_x) * 6.0, -300.0, 300.0)
+				g._process(DT)
+				slow += 1 if g.speed < 60.0 else 0
+				for one: Dictionary in g.herd.herd:
+					var size := float(one["size"])
+					if absf(float(one["x"]) - g.player_x) < 31.0 * size + 2.0 and absf(float(one["y"]) - g.player_y) < 18.0 * size + 8.0:
+						inside += 1
+					for tc: Dictionary in g.traffic:
+						if not bool(tc["wrecked"]) and absf(float(one["x"]) - float(tc["x"])) < 31.0 * size + float(tc["w"]) * 0.3 and absf(float(one["y"]) - float(tc["y"])) < 18.0 * size + float(tc["h"]) * 0.3:
+							under += 1
+				if i % 60 == 0:
+					g.queue_redraw()
+			bumps += g.herd.bumps
+			stuck = maxi(stuck, slow)
+			if way in ["round", "straight", "nitro", "still"] and g.hearts < life - 0.01:
+				harm += 1
+			ok(g.repairs == 0 and g.herd.crossings > 0, "%s %d: they came" % [way, run])
+			done(g)
+		print("BOT herd %s: bumps %d, frames inside %d, cars under %d, slow at most %.1f s, hurt %d" % [way, bumps, inside, under, stuck / 60.0, harm])
+		ok(inside <= 12 and under == 0, "%s: nobody drives through an elephant (%d, %d)" % [way, inside, under])
+		ok(stuck < 60 * 3, "%s: nobody is stuck" % way)
+		ok(way != "round" or bumps == 0, "there is always a way past")
+	for cut: String in ["die", "home", "pause", "numbers", "junk"]:
+		var g := game(4)
+		g.save.data["levels"] = "3".repeat(first)
+		g._pick_level(first + 1)
+		g._start_run(4)
+		steps(g, 4.0)
+		g.herd.arrive(200.0)
+		match cut:
+			"die": g._begin_dying(true, "OUT")
+			"home": g._go_home()
+			"pause":
+				g._pause()
+				steps(g, 1.0)
+				g._resume()
+			"numbers": g.herd.herd[0]["x"] = NAN
+			"junk": g.herd.herd.append({"x": 1.0})
+		steps(g, 8.0)
+		g.queue_redraw()
+		ok(g.repairs == 0 and is_finite(g.player_x), "elephants survive %s" % cut)
+		ok(cut != "home" or not g.herd.busy(), "and are gone at home")
+		done(g)

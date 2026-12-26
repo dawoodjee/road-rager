@@ -6,6 +6,7 @@ extends RefCounted
 #   2. A crash mid-write can never lose progress (temp file, then swap, with a backup).
 #   3. Unknown keys written by a newer version are kept.
 
+const GameData := preload("res://scripts/game_data.gd")
 const SCHEMA := 1
 const GAME_ID := "road_rager"
 const MAX_QUEUE := 200
@@ -186,6 +187,8 @@ func level_stars(i: int) -> int:
 	return clampi(all.substr(i, 1).to_int(), 0, 3) if i >= 0 and i < all.length() else 0
 
 func level_open(i: int) -> bool:
+	if GameData.is_trip(i): # a side trip: the stop it starts from is done
+		return i < GameData.road_count() and level_stars(int(GameData.road(i)["from"])) > 0
 	return i <= 0 or level_stars(i - 1) > 0 or level_stars(i) > 0
 
 func set_level_stars(i: int, count: int) -> void:
