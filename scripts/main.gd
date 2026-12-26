@@ -18,6 +18,7 @@ const Audience := preload("res://scripts/audience.gd")
 const Updates := preload("res://scripts/updates.gd")
 const Robots := preload("res://scripts/robots.gd")
 const Guests := preload("res://scripts/guests.gd")
+const Scenes := preload("res://scripts/scenes.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 
 const W := 540.0
@@ -50,7 +51,7 @@ const FINISH_ROLL := 1.5 # roll over the line before the result card
 const SLOWMO_TIME := 0.9
 const SLOWMO_RATE := 0.35
 
-enum State { TITLE, PLAYING, BOSS_INTRO, PAUSED, DYING, WIN, EMPTY, COUNTDOWN, LOBBY, MAP }
+enum State { TITLE, PLAYING, BOSS_INTRO, PAUSED, DYING, WIN, EMPTY, COUNTDOWN, LOBBY, MAP, SCENE }
 
 var state := State.TITLE
 var prev_play_state := State.PLAYING
@@ -61,6 +62,7 @@ var scenery # what stands beside the road, see scenery.gd
 var verge_cd := 0.0 # since the last thing you drove into beside the road
 var _was_off := false
 var guests # rare visitors, see guests.gd
+var scenes # Jr's story, see scenes.gd
 var robots # robots, weapons and traps, see robots.gd
 
 var car_id := "volt_hatch"
@@ -217,6 +219,7 @@ func _ready() -> void:
 	duel = Duel.new(self)
 	robots = Robots.new(self)
 	guests = Guests.new(self)
+	scenes = Scenes.new(self)
 	scenery = Scenery.new(self)
 	if soaking:
 		add_child(Soak.new(self))
@@ -757,6 +760,8 @@ func _notification(what: int) -> void:
 				get_tree().quit()
 			elif state == State.MAP:
 				state = State.TITLE
+			elif state == State.SCENE:
+				_after_scene()
 			elif state != State.DYING:
 				_go_home()
 
@@ -818,6 +823,9 @@ func _input(event: InputEvent) -> void:
 				_start_run()
 			elif (state == State.WIN or state == State.EMPTY) and result_time >= RESULT_LOCK:
 				_again()
+			elif state == State.SCENE:
+				if scenes.tap():
+					_after_scene()
 			elif state == State.PLAYING:
 				_try_activate_boost()
 		elif event.keycode == KEY_X or event.keycode == KEY_F:
@@ -825,6 +833,22 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_SHIFT:
 			if state == State.PLAYING:
 				_try_activate_boost()
+
+# On to the next road, with a piece of the story first if there is one.
+func _go_on() -> void:
+	if scenes.due(level):
+		state = State.SCENE
+		scenes.start(level)
+	else:
+		_after_scene()
+
+func _after_scene() -> void:
+	if level + 1 < GameData.LEVELS.size():
+		_pick_level(level + 1)
+		_start_run()
+	else:
+		_go_home()
+		state = State.MAP
 
 func _handle_ui_tap(screen_pos: Vector2) -> bool:
 	if (state == State.WIN or state == State.EMPTY) and result_time < RESULT_LOCK:
@@ -854,8 +878,12 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 				"lvl_next":
 					_pick_level(level + 1)
 				"next":
-					_pick_level(level + 1)
-					_start_run()
+					_go_on()
+				"scene_next":
+					if scenes.tap():
+						_after_scene()
+				"scene_skip":
+					_after_scene()
 				"pause":
 					_pause()
 				"resume":
@@ -1016,6 +1044,10 @@ func _step(delta: float) -> void:
 	if damage_flash > 0.0:
 		damage_flash = maxf(0.0, damage_flash - delta)
 
+	if state == State.SCENE:
+		scenes.step(delta)
+		sfx.set_engine(false, 0.0, _is_ev(), false, false)
+		return
 	if state == State.TITLE or state == State.LOBBY or state == State.MAP:
 		world_zoom = lerpf(world_zoom, 1.0, minf(1.0, 4.0 * delta))
 		sfx.set_engine(false, 0.0, _is_ev(), false, false)
@@ -2665,6 +2697,10 @@ func _update_fx(delta: float, px_per_sec: float) -> void:
 
 func _draw() -> void:
 	tap_buttons.clear()
+	if state == State.SCENE:
+		_set_ui_transform()
+		scenes.draw()
+		return
 	var pal := _pal()
 	var sx := fx_rng.randf_range(-shake, shake) if shake > 0.2 else 0.0
 	var sy := fx_rng.randf_range(-shake, shake) if shake > 0.2 else 0.0
@@ -4251,7 +4287,7 @@ func _draw_result_overlay() -> void:
 		elif duel.verdict != "":
 			_say(Vector2(66.0, cy + 100.0), "WAITING FOR FRIEND" if duel.connected() else "FRIEND LEFT", HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 20, SUN)
 		_draw_button("menu", Rect2(170.0, cy + 156.0, 200.0, 66.0), "HOME", INK_SOFT, CREAM, INK, 22)
-	elif won and level + 1 < GameData.LEVELS.size():
+	elif won and not endless and (level + 1 < GameData.LEVELS.size() or scenes.due(level)):
 		_draw_button("next", big, "NEXT", CORAL, CREAM, INK, 40)
 		_draw_button("retry", left, "AGAIN", INK_SOFT, CREAM, INK, 22)
 		_draw_button("menu", right, "HOME", INK_SOFT, CREAM, INK, 22)

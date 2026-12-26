@@ -44,6 +44,7 @@ func _initialize() -> void:
 		"verge": test_verge()
 		"guests": test_guests()
 		"goals": test_goals()
+		"scenes": test_scenes()
 		_: ok(false, "unknown suite '%s'" % suite)
 	print("RESULT %s/%d: %d checks, %d failed" % [suite, shard, checks, fails])
 	quit(1 if fails > 0 else 0)
@@ -2208,3 +2209,59 @@ func test_goals() -> void:
 		s.data["medals"] = junk
 		s.give_medal(3)
 		ok(s.has_medal(3) and not s.has_medal(-1) and not s.has_medal(500) and s.data["medals"].length() <= 200, "odd medals '%s' are fine" % junk.left(5))
+
+# Jr's story: a scene after every third road, once, that can always be left.
+func test_scenes() -> void:
+	var all: Dictionary = load("res://scripts/scenes.gd").SCENES
+	for lv in GD.LEVELS.size():
+		ok(all.has(lv) == (lv % 3 == 2), "road %d %s a scene" % [lv + 1, "has" if all.has(lv) else "has no"])
+		if not all.has(lv):
+			continue
+		for page: Array in all[lv]["pages"]:
+			ok(page.size() == 2 and str(page[0]).length() <= 31 and str(page[1]).length() <= 31, "fits: " + str(page))
+		for way: String in ["tap", "skip", "back", "keys", "wild"]:
+			var m := game(4)
+			m.save.data["levels"] = "3".repeat(12)
+			m.save.data["scenes"] = ""
+			m._pick_level(lv)
+			m._start_run(4)
+			m._finish_run(true, "FINISH!")
+			steps(m, 4.0)
+			m._go_on()
+			ok(m.state == m.State.SCENE and m.save.saw_scene(lv), "scene %d starts" % (lv + 1))
+			steps(m, 0.5)
+			var n := 0
+			while m.state == m.State.SCENE and n < 40:
+				n += 1
+				match way:
+					"tap":
+						m.tap_buttons = {"scene_next": Rect2(0.0, 0.0, 540.0, 960.0)}
+						m._handle_ui_tap(Vector2(270.0 + m._ox(), 300.0))
+					"skip":
+						m.tap_buttons = {"scene_skip": Rect2(0.0, 0.0, 540.0, 960.0)}
+						m._handle_ui_tap(Vector2(270.0 + m._ox(), 300.0))
+					"back":
+						m._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+					"keys":
+						var e := InputEventKey.new()
+						e.keycode = KEY_ENTER
+						e.pressed = true
+						m._input(e)
+					"wild": # left alone, sent away, paused, repaired
+						m._notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+						m._repair()
+						steps(m, 20.0 if n < 3 else 1.0)
+						if n > 2:
+							m.scenes.page = 99
+							m.scenes.road = 7 if n == 3 else lv
+							steps(m, 0.2)
+							m.scenes.tap()
+							m._after_scene()
+				if m.state == m.State.SCENE:
+					steps(m, 0.1)
+			var last := lv + 1 == GD.LEVELS.size()
+			ok(n <= 8 and m.state == (m.State.MAP if last else m.State.PLAYING if m.state == m.State.PLAYING else m.State.COUNTDOWN), "scene %d ends by %s after %d" % [lv + 1, way, n])
+			ok(m.level == mini(lv + 1, GD.LEVELS.size() - 1), "and goes to the next road")
+			m._pick_level(lv)
+			ok(not m.scenes.due(lv), "it plays once")
+			done(m)

@@ -31,6 +31,7 @@ const DEFAULTS := {
 	"level": 0, # the one picked last
 	"levels": "", # stars per level, one digit each
 	"medals": "", # one digit per level: 1 when its goal is met
+	"scenes": "", # story scenes already seen, one digit per level
 	"nitro_left": true,
 	"total_near_misses": 0,
 	"total_takedowns": 0,
@@ -194,13 +195,26 @@ func set_level_stars(i: int, count: int) -> void:
 	data["levels"] = all
 
 func has_medal(i: int) -> bool:
-	return i >= 0 and (data["medals"] as String).substr(i, 1) == "1"
+	return _marked("medals", i)
+
+func saw_scene(i: int) -> bool:
+	return _marked("scenes", i)
+
+func see_scene(i: int) -> void:
+	_mark("scenes", i)
+	save_data()
+
+func _marked(key: String, i: int) -> bool:
+	return i >= 0 and (data[key] as String).substr(i, 1) == "1"
 
 func give_medal(i: int) -> void:
+	_mark("medals", i)
+
+func _mark(key: String, i: int) -> void:
 	var all := ""
-	for k in maxi(i + 1, mini(200, (data["medals"] as String).length())):
-		all += "1" if k == i or has_medal(k) else "0"
-	data["medals"] = all
+	for k in maxi(i + 1, mini(200, (data[key] as String).length())):
+		all += "1" if k == i or _marked(key, k) else "0"
+	data[key] = all
 
 func record_run(run: Dictionary) -> Dictionary:
 	var cleared := bool(run["cleared"])
