@@ -18,6 +18,7 @@ var my_id := 0
 var my_car := 0
 var version := 0
 var found := {} # id -> {ip, port, car, age}
+var packs := {} # races for up to five that are open: id -> {ip, port, car, count, age}
 
 var _udp := PacketPeerUDP.new()
 var _server: ENetConnection
@@ -168,6 +169,10 @@ func _find(delta: float) -> void:
 		found[id]["age"] = float(found[id]["age"]) + delta
 		if float(found[id]["age"]) > FORGET_AFTER:
 			found.erase(id)
+	for id in packs.keys():
+		packs[id]["age"] = float(packs[id]["age"]) + delta
+		if float(packs[id]["age"]) > FORGET_AFTER:
+			packs.erase(id)
 	for i in 64:
 		if _udp.get_available_packet_count() <= 0:
 			break
@@ -213,6 +218,9 @@ func _send_to(ip: String, port: int, bytes: PackedByteArray) -> void:
 	_udp.put_packet(bytes)
 
 func _heard(bytes: PackedByteArray, ip: String, port: int) -> void:
+	if bytes.size() == 13 and bytes.slice(0, 4) == "RRGP".to_ascii_buffer():
+		_heard_pack(bytes, ip)
+		return
 	if bytes.size() != 13 or bytes.slice(0, 4) != MAGIC.to_ascii_buffer():
 		return
 	var b := StreamPeerBuffer.new()
@@ -235,3 +243,18 @@ func _heard(bytes: PackedByteArray, ip: String, port: int) -> void:
 	if kind == CALL and my_id > id and _client == null:
 		_target_id = 0
 		join(id)
+
+func _heard_pack(bytes: PackedByteArray, ip: String) -> void:
+	var b := StreamPeerBuffer.new()
+	b.data_array = bytes
+	b.seek(4)
+	if b.get_u8() != version:
+		problem = "UPDATE BOTH GAMES"
+		return
+	var id := b.get_u32()
+	var car := clampi(b.get_u8(), 0, 1)
+	var count := clampi(b.get_u8(), 1, 5)
+	var port := b.get_u16()
+	if id != my_id and port > 0 and (packs.has(id) or packs.size() < 8):
+		found.erase(id)
+		packs[id] = {"ip": ip, "port": port, "car": car, "count": count, "age": 0.0}

@@ -4383,10 +4383,13 @@ func _draw_result_overlay() -> void:
 	if not duel.versus:
 		_say(Vector2(66.0, cy - 228.0), "ENDLESS" if endless else "%s %s" % [GameData.road_tag(level), GameData.road(level)["name"]], HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 16, MIST)
 	_say(Vector2(66.0, cy - 176.0), title, HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 46, SUN if won else CORAL)
-	if endless:
+	var order: bool = duel.pack and duel.place > 0 # everyone in their place, instead of stars
+	if order:
+		duel.draw_standings(cy)
+	elif endless:
 		_say(Vector2(66.0, cy - 88.0), "%.1f KM" % (total_distance() / 1000.0), HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 58, CREAM)
 		_say(Vector2(66.0, cy - 52.0), "%s   ROAD %d" % [_road()["place"], leg + 1], HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 16, MIST)
-	for i in 0 if endless else 3:
+	for i in 0 if endless or order else 3:
 		var pop := clampf((result_time - _star_time(i)) / 0.16, 0.0, 1.0)
 		var lit := stars[i] and pop > 0.0
 		var sx := W * 0.5 + float(i - 1) * 100.0
@@ -4410,7 +4413,7 @@ func _draw_result_overlay() -> void:
 		if duel.connected() and duel.verdict != "" and not duel.my_ready:
 			_draw_button("retry", big, "AGAIN", CORAL, CREAM, INK, 36)
 		elif duel.verdict != "":
-			_say(Vector2(66.0, cy + 100.0), "WAITING FOR FRIEND" if duel.connected() else "FRIEND LEFT", HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 20, SUN)
+			_say(Vector2(66.0, cy + 100.0), ("WAITING FOR THE OTHERS" if duel.pack else "WAITING FOR FRIEND") if duel.connected() else ("ALL LEFT" if duel.pack else "FRIEND LEFT"), HORIZONTAL_ALIGNMENT_CENTER, W - 132.0, 20, SUN)
 		_draw_button("menu", Rect2(170.0, cy + 156.0, 200.0, 66.0), "HOME", INK_SOFT, CREAM, INK, 22)
 	elif won and not endless and (_next_stop() > level or scenes.due(level)):
 		_draw_button("next", big, "NEXT", CORAL, CREAM, INK, 40)

@@ -1,6 +1,6 @@
 # Relay for internet races
 
-`relay.py` connects two players by a 4-letter code and passes their packets along. Plain Python 3.9+, nothing to install, nothing stored.
+`relay.py` connects two to five players by a 4-letter code (or two who look for anyone) and passes their packets along. What the games say to it is at the top of the file. Plain Python 3.9+, nothing to install, nothing stored.
 
 - Try it: `python3 server/relay.py`, then start the game with `RR_RELAY=ws://127.0.0.1:47620` set.
 - On a server: run it as a service on `127.0.0.1:47620` and let nginx add `wss://`:

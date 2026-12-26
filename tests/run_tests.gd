@@ -8,6 +8,7 @@ const Updates := preload("res://scripts/updates.gd")
 const Main := preload("res://scenes/Main.tscn")
 const SaveManager := preload("res://scripts/save_manager.gd")
 const FakeLink := preload("res://tests/fake_link.gd")
+const FakePack := preload("res://tests/fake_pack.gd")
 const DT := 1.0 / 60.0
 
 const NOWHERE := "ws://127.0.0.1:9"
@@ -30,6 +31,8 @@ func _initialize() -> void:
 		"abuse": test_abuse()
 		"bot": test_bot()
 		"human": test_human()
+		"pack": test_pack()
+		"packwire": await test_packwire()
 		"duel": test_duel()
 		"junk": test_junk()
 		"wire": await test_wire()
@@ -750,12 +753,22 @@ func test_layout() -> void:
 		# Two-player screens
 		OS.set_environment("RR_RELAY", NOWHERE)
 		m.duel.open_lobby()
-		for ph in [m.duel.Phase.CHOOSE, m.duel.Phase.WIFI, m.duel.Phase.ONLINE, m.duel.Phase.CODE, m.duel.Phase.TYPE, m.duel.Phase.MEET, m.duel.Phase.SEEK]:
+		for ph in [m.duel.Phase.CHOOSE, m.duel.Phase.WIFI, m.duel.Phase.ONLINE, m.duel.Phase.CODE, m.duel.Phase.TYPE, m.duel.Phase.MEET, m.duel.Phase.SEEK, m.duel.Phase.PACK]:
 			m.duel.link = null
 			if ph == m.duel.Phase.WIFI:
 				m.duel.link = m.duel.NetLan.new()
 				for k in 5:
 					m.duel.link.found[k + 1] = {"ip": "", "port": 1, "car": k % 2, "age": 0.0}
+			elif ph == m.duel.Phase.PACK: # the fullest one: a code, five players, share and start
+				var room = m.duel.NetRelay.new()
+				room.is_pack = true
+				room.is_host = true
+				room.code = "KRTX"
+				for k in 5:
+					room.roster[k] = {"id": 1000 + k, "car": k % 2}
+					if k > 0:
+						room._inside[k] = true
+				m.duel.link = room
 			elif ph == m.duel.Phase.CODE:
 				m.duel.link = m.duel.NetRelay.new()
 				m.duel.link.is_host = true
@@ -1084,6 +1097,311 @@ func test_duel() -> void:
 	ok(not h[0].duel.versus and h[0].state == h[0].State.PLAYING, "solo works afterwards")
 	for m in h:
 		done(m)
+
+# ─── UP TO FIVE ───────────────────────────────────────────────────────────────
+
+func packers(links: Array) -> Array:
+	var out: Array = []
+	for i in links.size():
+		var m := Main.instantiate()
+		root.add_child(m)
+		m.set_process(false)
+		m.sfx.enabled = false
+		m.car_id = ["volt_hatch", "pony_gt"][i % 2]
+		m.state = m.State.LOBBY
+		m.duel.enter_pack(links[i])
+		out.append(m)
+	return out
+
+func pack_race(g: Array, limit: float, what: String) -> float:
+	var t := 0.0
+	var alive := true
+	while t < limit and g.any(func(m): return m.duel.verdict == ""):
+		for m in g:
+			if m.state == m.State.PLAYING:
+				drive(m)
+			m._process(DT)
+			if alive and not sane(m):
+				alive = false
+				ok(false, "%s: impossible state" % what)
+		t += DT
+	return t
+
+func test_pack() -> void:
+	var net: Array = NETS[shard % 4]
+	for last_one in [false, true]:
+		var what := "%s %s" % [net[0], "last one" if last_one else "race"]
+		var count := 5 if not last_one else 3 + shard % 2
+		var links := FakePack.group(count, shard + 1, net[1], net[2], net[3])
+		var g := packers(links)
+		seed(shard * 10 + int(last_one))
+		both(g, 1.0, false)
+		ok(g.all(func(m): return not m.duel.versus and m.duel.phase == m.duel.Phase.PACK), what + ": nobody starts before the opener says so")
+		g[1].duel.tap("vs_go")
+		both(g, 0.5, false)
+		ok(not g[1].duel.versus, what + ": only the opener can start")
+		g[0].duel.want_knockout = last_one
+		g[0].duel.tap("vs_go")
+		both(g, 3.0, false)
+		ok(g.all(func(m): return m.duel.versus and m.duel.pack and m.duel.knockout == last_one), what + ": everyone starts")
+		ok(g.all(func(m): return str(m.duel.track) == str(g[0].duel.track)), what + ": same road")
+		ok(g.all(func(m): return m.duel.rivals.size() == count - 1), what + ": everyone sees everyone")
+		var spots := {}
+		for m in g:
+			spots[snappedf(m.player_x, 1.0)] = true
+		ok(g.all(func(m): return absf(m.duel.clock - g[0].duel.clock) < 0.06 + net[1] + net[2] * 2.0), what + ": clocks agree")
+		var off := 0.0
+		var cars := 0.0
+		var samples := 0
+		var shared := 0
+		var t := 0.0
+		var limit := 420.0
+		var alive := true
+		while t < limit and g.any(func(m): return m.duel.verdict == ""):
+			for m in g:
+				if m.state == m.State.PLAYING:
+					drive(m)
+				m._process(DT)
+				if alive and not sane(m):
+					alive = false
+					ok(false, what + ": impossible state")
+			t += DT
+			if int(t / DT) % 20 == 0:
+				for i in count:
+					for k in count:
+						if i != k and g[i].state == g[i].State.PLAYING and g[k].state == g[k].State.PLAYING and g[i].duel.rivals.has(k):
+							off += absf(g[i].duel.at_of(g[i].duel.rivals[k]) - g[k].distance)
+							samples += 1
+							for tc in g[i].traffic:
+								if bool(tc.get("mirror", false)) and int(tc.get("net_from", -1)) == k and not tc["wrecked"]:
+									for real in g[k].traffic:
+										if real.get("id", -1) == tc["id"] and not real["mirror"]:
+											cars += absf(g[i].duel.road_at(tc["y"]) - g[k].duel.road_at(real["y"]))
+											shared += 1
+		ok(t < limit, what + ": ends")
+		var places := g.map(func(m): return m.duel.place)
+		var want := range(1, count + 1)
+		var sorted := places.duplicate()
+		sorted.sort()
+		ok(sorted == want, "%s: everyone has their own place, got %s" % [what, places])
+		both(g, 1.0, false)
+		var order: Array = g[0].duel.standings()
+		ok(g.all(func(m): return m.duel.standings() == order), "%s: all show the same order, %s" % [what, g.map(func(m): return m.duel.standings())])
+		ok(range(count).all(func(i): return order[places[i] - 1] == i), "%s: the order fits the places" % what)
+		ok(g.filter(func(m): return m.duel.verdict == "WIN").size() == 1, what + ": one winner")
+		off /= maxi(1, samples)
+		cars /= maxi(1, shared)
+		print("BOT pack %s: %d cars, %.0f s, places %s, others off by %.1f m, shared cars off by %.1f m in %d looks" % [what, count, t, places, off, cars, shared])
+		ok(off < 6.0, "%s: others are drawn where they are, off by %.1f m" % [what, off])
+		ok(shared > 20 and cars < 6.0, "%s: shared cars are in the same place, off by %.1f m" % [what, cars])
+		# Again: needs all who are still there
+		for i in range(1, count):
+			g[i].duel.again()
+		both(g, 1.0, false)
+		ok(g[1].duel.verdict != "" and g[1].duel.my_ready, what + ": again waits for the last one")
+		g[0].duel.again()
+		both(g, 4.0, false)
+		ok(g.all(func(m): return m.duel.verdict == "" and m.duel.clock < 6.0 and m.duel.rivals.size() == count - 1), what + ": again runs")
+		# The opener leaves, then another one falls silent
+		for m in g:
+			m.invuln_timer = 60.0
+		both(g, 3.0)
+		g[0]._go_home()
+		done(g[0])
+		var rest := g.slice(1)
+		both(rest, 1.0)
+		ok(rest.all(func(m): return m.duel.racing() and not m.duel.rivals.has(0) and m.duel.rivals.size() == count - 2), what + ": the opener left and the others race on")
+		var quiet: Node = rest.pop_back()
+		links[count - 1].all = {} # nothing it sends arrives any more
+		for l in links.slice(1, count - 1):
+			l.all.erase(count - 1)
+		both(rest, 12.0)
+		ok(rest.all(func(m): return not m.duel.rivals.has(count - 1)), what + ": silence counts as leaving")
+		if rest.size() > 1:
+			for i in rest.size():
+				rest[i].invuln_timer = 60.0
+				rest[i].hearts = 5.0
+				rest[i].energy = 90.0
+				if not last_one:
+					rest[i].distance = 7000.0 - 60.0 * float(i)
+			if not last_one:
+				pack_race(rest, 60.0, what)
+				sorted = rest.map(func(m): return m.duel.place)
+				sorted.sort()
+				ok(sorted == range(1, rest.size() + 1), "%s: those left get places, %s" % [what, sorted])
+			else:
+				for i in rest.size() - 1:
+					rest[i].invuln_timer = 0.0
+					rest[i].scrape_timer = 0.0
+					rest[i].hearts = 0.1
+					rest[i]._take_damage(3.0)
+					both(rest, 3.0)
+				both(rest, 1.0)
+				ok(rest[-1].duel.verdict == "WIN" and rest[-1].duel.place == 1, "%s: the last one driving wins, %s" % [what, rest.map(func(m): return [m.duel.verdict, m.duel.place])])
+		for m in rest:
+			m._go_home()
+			done(m)
+		done(quiet)
+	# A missile goes to the next one ahead, a shove to the one beside you
+	var h := packers(FakePack.group(3, 9, net[1], net[2], 0.0))
+	both(h, 0.5, false)
+	h[0].duel.tap("vs_go")
+	both(h, 4.0, false)
+	for i in 3:
+		h[i].traffic.clear()
+		h[i].hazards.clear()
+		h[i].distance = 1000.0 + 60.0 * float(i)
+		h[i].speed = 200.0
+		h[i].spawn_timer = 99.0
+		h[i].rear_spawn_timer = 99.0
+		h[i].duel._track_i = 9999
+		h[i].invuln_timer = 0.0
+		h[i].hearts = 5.0
+	for i in 40:
+		for m in h:
+			m.speed = 200.0
+		both(h, DT, false)
+	ok(h.map(func(m): return m.duel.place_now()) == [3, 2, 1], "places while driving, %s" % str(h.map(func(m): return m.duel.place_now())))
+	ok(h[0].duel.behind() and h[1].duel.behind() and not h[2].duel.behind(), "only the first has nobody to aim at")
+	h[0].duel.launch()
+	both(h, 0.6, false)
+	ok(not h[1].duel.incoming.is_empty() and h[2].duel.incoming.is_empty(), "a missile goes to the next one ahead")
+	both(h, 4.0, false)
+	ok(h[0].duel.outgoing.is_empty() and h[1].duel.incoming.is_empty() and h[2].hearts == 5.0, "and the first car is left alone")
+	for m in h:
+		m._go_home()
+		done(m)
+	# Rubbish and random taps never break it
+	var r := RandomNumberGenerator.new()
+	r.seed = shard
+	var j := packers(FakePack.group(4, 3, net[1], net[2], net[3]))
+	both(j, 0.5, false)
+	j[0].duel.tap("vs_go")
+	for i in 1500:
+		for k in 4:
+			var bytes := PackedByteArray()
+			for n in r.randi_range(1, 90):
+				bytes.append(r.randi_range(0, 255) if n > 0 else r.randi_range(0, 12))
+			if j[k].duel.link != null and int(bytes[0]) != 9: # BYE would simply end it
+				j[k].duel.link._mail.append([r.randi_range(0, 6), bytes])
+			if j[k].state == j[k].State.PLAYING:
+				drive(j[k])
+			j[k]._process(DT)
+	ok(j.all(func(m): return sane(m) and m.duel.versus), "rubbish is thrown away")
+	for m in j:
+		m._go_home()
+		done(m)
+
+# Real sockets on this computer: find an open race, join it, five at once.
+func test_packwire() -> void:
+	var g: Array = []
+	for i in 6:
+		var m := Main.instantiate()
+		root.add_child(m)
+		m.set_process(false)
+		m.sfx.enabled = false
+		m.state = m.State.LOBBY
+		m.duel.my_id = 2000 + i
+		g.append(m)
+	var a: Node = g[0]
+	var open = a.duel.NetPack.new()
+	open.open(2000, 0, 5, 47850, 47840)
+	a.duel.enter_pack(open)
+	var ask: Array[String] = ["127.0.0.1:47840"]
+	for i in range(1, 6):
+		var lan = a.duel.NetLan.new()
+		lan.open(2000 + i, i % 2, 5, 47860 + i * 20, 47841 + i, ask)
+		g[i].duel.link = lan
+		g[i].duel.phase = g[i].duel.Phase.WIFI
+	ok(await wait_for(func(): return g.slice(1).all(func(m): return m.duel.link.packs.has(2000)), 6.0, g), "pack: everyone sees the open race")
+	for i in range(1, 5):
+		g[i].duel.tap("vs_pack_2000")
+	ok(await wait_for(func(): return a.duel.link.ready() and a.duel.link.roster.size() == 5, 8.0, g), "pack: five are in and all connected")
+	g[5].duel.tap("vs_pack_2000")
+	ok(await wait_for(func(): return g[5].duel.notice == "RACE IS FULL", 6.0, g), "pack: number six is told it is full, got '%s'" % g[5].duel.notice)
+	# One leaves the lobby and number six takes the place
+	g[2]._go_home()
+	ok(await wait_for(func(): return a.duel.link.roster.size() == 4 and a.duel.link.ready(), 8.0, g), "pack: someone leaves the lobby")
+	g[5].duel._open_pack({"ip": "127.0.0.1", "port": a.duel.link._port})
+	ok(await wait_for(func(): return a.duel.link.roster.size() == 5 and a.duel.link.ready(), 8.0, g), "pack: and someone else comes")
+	var five := [g[0], g[1], g[3], g[4], g[5]]
+	a.duel.tap("vs_go")
+	ok(await wait_for(func(): return five.all(func(m): return m.duel.versus and m.distance > 30.0 and m.duel.rivals.size() == 4), 12.0, five), "pack: all five race")
+	var numbers := {}
+	for m in five:
+		numbers[m.duel.slot] = true
+	ok(numbers.size() == 5, "pack: five different numbers")
+	g[2].duel._open_pack({"ip": "127.0.0.1", "port": a.duel.link._port})
+	ok(await wait_for(func(): return g[2].duel.notice == "RACE IS FULL", 7.0, g), "pack: nobody joins during a race, got '%s'" % g[2].duel.notice)
+	# The opener leaves: the others stay connected
+	a._go_home()
+	var four := [g[1], g[3], g[4], g[5]]
+	ok(await wait_for(func(): return four.all(func(m): return m.duel.racing() and m.duel.rivals.size() == 3), 9.0, four), "pack: the opener leaves and four race on")
+	ok(four.filter(func(m): return m.duel.link.is_host).size() == 1, "pack: exactly one leads the clock")
+	for m in g:
+		m._go_home()
+		done(m)
+	# The opener closes the lobby
+	var x := Main.instantiate()
+	var y := Main.instantiate()
+	for m in [x, y]:
+		root.add_child(m)
+		m.set_process(false)
+		m.sfx.enabled = false
+		m.state = m.State.LOBBY
+	x.duel.my_id = 1
+	y.duel.my_id = 2
+	x.duel._open_pack()
+	y.duel._open_pack({"ip": "127.0.0.1", "port": x.duel.link._port})
+	ok(await wait_for(func(): return x.duel.link.ready(), 6.0, [x, y]), "pack: two are enough")
+	x._go_home()
+	ok(await wait_for(func(): return y.duel.notice == "RACE CLOSED" and y.duel.phase == y.duel.Phase.WIFI, 8.0, [y]), "pack: the lobby closes, got '%s'" % y.duel.notice)
+	for m in [x, y]:
+		m._go_home()
+		done(m)
+	# The same over the internet program, with a code
+	var port := 47791
+	var pid := OS.create_process("python3", [ProjectSettings.globalize_path("res://server/relay.py"), "--port", str(port)])
+	OS.set_environment("RR_RELAY", "ws://127.0.0.1:%d" % port)
+	await create_timer(1.0).timeout
+	g = []
+	for i in 6:
+		var m := Main.instantiate()
+		root.add_child(m)
+		m.set_process(false)
+		m.sfx.enabled = false
+		m.duel.my_id = 3000 + i
+		m.car_id = ["volt_hatch", "pony_gt"][i % 2]
+		g.append(m)
+	a = g[0]
+	a.duel.open_lobby()
+	a.duel.tap("vs_online")
+	a.duel.tap("vs_room")
+	ok(await wait_for(func(): return a.duel.share_url() != "", 5.0, g), "room: the opener gets a code and a link")
+	var code: String = a.duel.link.code
+	for i in range(1, 5):
+		ok(g[i].duel.join_link(code), "room: the link opens")
+	ok(await wait_for(func(): return a.duel.link.ready() and a.duel.link.roster.size() == 5 and g.slice(1, 5).all(func(m): return m.duel.phase == m.duel.Phase.PACK and m.duel.link.roster.size() == 5), 6.0, g), "room: five are in and know each other")
+	g[5].duel.join_link(code)
+	ok(await wait_for(func(): return g[5].duel.link == null, 6.0, g) and g[5].duel.notice == "RACE IS FULL", "room: number six is told, got '%s'" % g[5].duel.notice)
+	a.duel.want_knockout = true
+	a.duel.tap("vs_go")
+	five = g.slice(0, 5)
+	ok(await wait_for(func(): return five.all(func(m): return m.duel.versus and m.duel.knockout and m.distance > 60.0 and m.duel.rivals.size() == 4), 12.0, five), "room: all five race")
+	ok(five.all(func(m): return m.duel.people.size() == 5 and range(5).all(func(k): return m.duel.car_of(k) == k % 2)), "room: everyone knows the cars")
+	var worst := 0.0
+	for m in five:
+		for who in m.duel.rivals:
+			worst = maxf(worst, absf(m.duel.at_of(m.duel.rivals[who]) - five.filter(func(q): return q.duel.slot == who)[0].distance))
+	ok(worst < 10.0, "room: cars are where they should be, off by %.1f m" % worst)
+	a._go_home()
+	ok(await wait_for(func(): return five.slice(1).all(func(m): return m.duel.racing() and m.duel.rivals.size() == 3), 6.0, five.slice(1)), "room: the opener leaves and four race on")
+	OS.kill(pid)
+	ok(await wait_for(func(): return five.slice(1).all(func(m): return m.duel.link == null and m.duel.versus), 8.0, five.slice(1)), "room: the program stops and everyone drives on alone")
+	for m in g:
+		m._go_home()
+		done(m)
+	OS.set_environment("RR_RELAY", NOWHERE)
 
 # Two ordinary drivers, to see if either team is favoured and if races stay close.
 func test_balance() -> void:

@@ -1,6 +1,7 @@
 extends RefCounted
 
-# Two-player races. main.gd owns the race; this file owns everything about the other player.
+# Races against other people: two players, or a pack of up to five.
+# main.gd owns the race; this file owns everything about the others.
 #
 # How two games stay in step:
 #   - The road is the same: oil, potholes and pickups are laid out from one shared seed.
@@ -8,11 +9,13 @@ extends RefCounted
 #   - Every traffic car has ONE owner that drives it. The other game shows a mirror of it.
 #     Whoever hits a car becomes its owner, so your hits always feel instant.
 #   - Lost or late packets only make things a little less exact. Junk is thrown away.
-#   - If the other player disappears, you keep their traffic and finish the race alone.
+#   - Everyone has a number (NetLink.me). When two disagree about a car, the lower number wins.
+#   - If someone disappears, their traffic stays and the others race on.
 
 const GameData := preload("res://scripts/game_data.gd")
 const NetLink := preload("res://scripts/net_link.gd")
 const NetLan := preload("res://scripts/net_lan.gd")
+const NetPack := preload("res://scripts/net_pack.gd")
 const NetRelay := preload("res://scripts/net_relay.gd")
 const LobbyUI := preload("res://scripts/lobby_ui.gd")
 const Share := preload("res://scripts/share.gd")
@@ -36,7 +39,7 @@ const CAR_BYTES := 32
 const STATE_BYTES := 32
 
 enum Msg { HELLO = 1, START, STATE, SHOVE, GIVE, READY, PING, PONG, BYE, MISSILE, BOOM }
-enum Phase { OFF, CHOOSE, WIFI, ONLINE, CODE, TYPE, MEET, RACE, SEEK }
+enum Phase { OFF, CHOOSE, WIFI, ONLINE, CODE, TYPE, MEET, RACE, SEEK, PACK }
 
 static var lan_targets: Array[String] = [] # tests stay off the real network
 
@@ -58,13 +61,23 @@ var knockout := false # no finish line: the last one driving wins
 var verdict := "" # "", WIN, LOSE or ALONE
 var my_ready := false
 var rival_ready := false
-var rival := {} # empty until the first position arrives
+var pack := false # this race is open to more than two
+var slot := 0 # my number
+var place := 0 # 1 to 5 once it is decided
+var people := {} # number -> {id, car}
+var rivals := {} # number -> where they are. Nobody is in here until their first position arrives.
+var rival: Dictionary: # the one closest to you, and with two players simply the other one
+	get:
+		return _closest()
+	set(v):
+		rivals.clear()
+		if not v.is_empty():
+			rivals[1 - slot] = v
 var track: Array = []
 var parked: Array = [] # my cars that neither player can see right now
 
 var _hello_seen := false
 var _meet := 0.0
-var _rtt := 0.1
 var _uptime := 0.0
 var _best_trip := 9.0
 var _ping_timer := 0.0
@@ -76,6 +89,10 @@ var _track_i := 0
 var _touch_cd := 0.0
 var _shoved_cd := 0.0
 var _my_shove_age := 99.0
+var _shoved_who := 0
+var _quiet := {} # number -> seconds since they last said something
+var _rtts := {}
+var _ready_ones := {}
 var _final_music := false
 var incoming := {} # a missile on its way to me: when it lands (t), and where it is (x, y)
 var outgoing := {} # mine, only to look at
@@ -179,6 +196,26 @@ func join_link(code: String) -> bool:
 	_open_online(code)
 	return true
 
+# A race for up to five on this Wi-Fi: open one, or join one that is open.
+func _open_pack(at := {}) -> void:
+	_hang_up()
+	var p := NetPack.new()
+	if at.is_empty():
+		p.open(my_id, car_index(), PROTOCOL)
+	else:
+		p.join(my_id, car_index(), PROTOCOL, str(at["ip"]), int(at["port"]))
+	enter_pack(p)
+
+# Also used by the tests, with a pretend link.
+func enter_pack(with: NetLink) -> void:
+	link = with
+	phase = Phase.PACK
+	my_ready = true
+	_hello_seen = false
+	_quiet.clear()
+	_rtts.clear()
+	_ready_ones.clear()
+
 func _hang_up() -> void:
 	if link != null:
 		link.close()
@@ -187,9 +224,18 @@ func _hang_up() -> void:
 func _open_online(code := "") -> void:
 	_hang_up()
 	var relay := NetRelay.new()
+	relay.introduce(my_id, car_index(), PROTOCOL)
 	relay.open(relay_url(), code)
 	link = relay
 	phase = Phase.CODE
+
+# A room for up to five, with a code and a link to share.
+func _open_room() -> void:
+	_hang_up()
+	var relay := NetRelay.new()
+	relay.introduce(my_id, car_index(), PROTOCOL)
+	relay.open_room(relay_url())
+	enter_pack(relay)
 
 func tap(id: String) -> void:
 	notice = ""
@@ -215,6 +261,16 @@ func tap(id: String) -> void:
 		typed += id.substr(7, 1)
 		if typed.length() == 4:
 			_open_online(typed)
+	elif id == "vs_room":
+		_open_room()
+	elif id == "vs_pack":
+		_open_pack()
+	elif id.begins_with("vs_pack_") and link is NetLan:
+		var at: Dictionary = (link as NetLan).packs.get(int(id.substr(8)), {})
+		if not at.is_empty():
+			_open_pack(at)
+	elif id == "vs_go" and phase == Phase.PACK and link != null and link.is_host and link.call("ready"):
+		_send_start()
 	elif id.begins_with("vs_join_") and link is NetLan:
 		(link as NetLan).join(int(id.substr(8)))
 	m.sfx.play_tick()
@@ -235,7 +291,10 @@ func leave() -> void:
 	_hello_seen = false
 	my_ready = false
 	rival_ready = false
-	rival = {}
+	pack = false
+	slot = 0
+	rivals.clear()
+	people.clear()
 	parked.clear()
 
 # Used by the lobby once a link opens, and by the tests with a pretend link.
@@ -263,14 +322,22 @@ func poll(delta: float) -> void:
 	if link == null:
 		return
 	link.poll(delta)
-	if phase != Phase.MEET and phase != Phase.RACE and link.status == NetLink.Status.OPEN:
-		meet(link)
-	for bytes in link.take():
+	if phase != Phase.MEET and phase != Phase.RACE and phase != Phase.PACK and link.status == NetLink.Status.OPEN:
+		if link.is_pack: # the code was for a room for five
+			enter_pack(link)
+		else:
+			meet(link)
+	for one: Array in link.take_all():
 		if link == null:
 			return
-		_receive(bytes)
+		if int(one[0]) in link.others(): # not from someone who just left
+			_receive(one[1], int(one[0]))
 	if link == null:
 		return
+	for who in link.gone():
+		_left(who)
+		if link == null:
+			return
 	if link.status == NetLink.Status.CLOSED:
 		_lost(link.problem)
 		return
@@ -278,6 +345,12 @@ func poll(delta: float) -> void:
 		return
 
 	_silence += minf(delta, 1.0)
+	if link.is_pack:
+		_silence = 0.0
+		for who in link.others():
+			_quiet[who] = float(_quiet.get(who, 0.0)) + minf(delta, 1.0)
+			if float(_quiet[who]) > (SILENCE_LIMIT if versus else FRIEND_LIMIT):
+				link.drop(who)
 	if _silence > (FRIEND_LIMIT if away() else SILENCE_LIMIT):
 		_lost("")
 		return
@@ -290,7 +363,7 @@ func poll(delta: float) -> void:
 
 	if phase == Phase.MEET and _hello_seen:
 		_meet += delta
-	if link.is_host and _hello_seen and my_ready and rival_ready and (phase == Phase.RACE or _meet >= MEET_TIME):
+	if link.is_host and _hello_seen and my_ready and _others_ready() and (phase == Phase.RACE or _meet >= MEET_TIME):
 		_send_start()
 	if versus:
 		_fly_missiles(delta)
@@ -300,7 +373,41 @@ func poll(delta: float) -> void:
 			_send_state()
 		_judge()
 
+func _others_ready() -> bool:
+	if not link.is_pack:
+		return rival_ready
+	return link.others().all(func(who): return _ready_ones.has(who))
+
+# One of several left. The rest race on.
+func _left(who: int) -> void:
+	_ready_ones.erase(who)
+	_quiet.erase(who)
+	if not versus:
+		return
+	_learn_names()
+	for tc in m.traffic:
+		if int(tc.get("net_from", -1)) == who:
+			tc["mirror"] = false
+	if not outgoing.is_empty() and int(outgoing["who"]) == who:
+		outgoing = {}
+	if rivals.has(who) and float(rivals[who]["finish"]) <= 0.0:
+		rivals.erase(who)
+	if link.others().is_empty():
+		_lost("")
+	elif m.state != m.State.WIN:
+		_banner("%s LEFT" % name_of(who), "KEEP GOING")
+	_judge()
+
+func _learn_names() -> void:
+	var roster: Dictionary = link.get("roster") if link != null and link.is_pack else {}
+	for who: int in roster:
+		people[who] = {"id": roster[who]["id"], "car": roster[who]["car"]}
+
+func name_of(who: int) -> String:
+	return nick(int(people[who]["id"]), int(people[who]["car"])) if people.has(who) else "FRIEND"
+
 func _lost(why: String) -> void:
+	var online := link is NetRelay
 	link.close()
 	link = null
 	_hello_seen = false
@@ -311,7 +418,9 @@ func _lost(why: String) -> void:
 			tc["mirror"] = false
 		if m.state != m.State.WIN:
 			_banner("FRIEND LEFT", "KEEP GOING")
-		rival = {}
+		for who in rivals.keys(): # in a pack, those who finished keep their place
+			if not pack or float(rivals[who]["finish"]) <= 0.0:
+				rivals.erase(who)
 		incoming = {}
 		outgoing = {}
 		parked.clear()
@@ -319,6 +428,9 @@ func _lost(why: String) -> void:
 	else:
 		var alone := phase == Phase.ONLINE or phase == Phase.SEEK
 		notice = why if why != "" else "TRY AGAIN" if alone else "FRIEND LEFT"
+		if phase == Phase.PACK and not online:
+			_open_wifi()
+			return
 		phase = Phase.WIFI if relay_url() == "" else Phase.ONLINE if alone or not has_wifi() else Phase.CHOOSE
 		if phase == Phase.WIFI:
 			_open_wifi()
@@ -332,15 +444,24 @@ func _banner(text: String, sub: String) -> void:
 
 func _send_start() -> void:
 	var race_seed := randi() & 0x7fffffff
-	var b := _msg(Msg.START)
-	b.put_u32(race_seed)
-	b.put_float(clampf(GO_DELAY - _rtt * 0.5, 0.6, GO_DELAY))
-	b.put_u8(1 if want_knockout or rival_wants else 0)
-	link.send(b.data_array)
-	begin(race_seed, GO_DELAY, want_knockout or rival_wants)
+	var last_one: bool = want_knockout or (rival_wants and not link.is_pack)
+	for who in link.others():
+		var b := _msg(Msg.START)
+		b.put_u32(race_seed)
+		b.put_float(clampf(GO_DELAY - float(_rtts.get(who, 0.1)) * 0.5, 0.6, GO_DELAY))
+		b.put_u8(1 if last_one else 0)
+		link.send_to(who, b.data_array)
+	begin(race_seed, GO_DELAY, last_one)
 
 func begin(race_seed: int, delay: float, last_one := false) -> void:
-	m._start_run(race_seed * 2 + (0 if link.is_host else 1), true) # own traffic differs, the road does not
+	pack = link.is_pack
+	slot = link.me()
+	if pack:
+		link.call("lock")
+		_hello_seen = true
+		people.clear()
+		_learn_names()
+	m._start_run(race_seed * 2 + slot, true) # own traffic differs, the road does not
 	versus = true
 	knockout = last_one
 	if knockout:
@@ -349,9 +470,11 @@ func begin(race_seed: int, delay: float, last_one := false) -> void:
 	clock = -delay
 	my_finish = 0.0
 	verdict = ""
+	place = 0
 	my_ready = false
 	rival_ready = false
-	rival = {}
+	_ready_ones.clear()
+	rivals.clear()
 	parked.clear()
 	_touch_cd = 0.0
 	_shoved_cd = 0.0
@@ -359,9 +482,9 @@ func begin(race_seed: int, delay: float, last_one := false) -> void:
 	_final_music = false
 	incoming = {}
 	outgoing = {}
-	_next_car = (_next_car | 1) + (1 if link.is_host else 2) # host even, guest odd
+	_next_car = (floori(_next_car / 8.0) + 1) * 8 + slot # everyone counts in their own numbers
 	_build_track(race_seed)
-	m.player_x = m._lane_center(1 if link.is_host else 2)
+	m.player_x = [m._lane_center(1), m._lane_center(2), m._lane_center(0), m._lane_center(3), (m._lane_center(1) + m._lane_center(2)) * 0.5][clampi(slot, 0, 4)]
 	m.prev_play_state = m.State.PLAYING
 	m.state = m.State.COUNTDOWN
 	m.countdown_timer = delay
@@ -403,12 +526,47 @@ func road_at(y: float) -> float:
 	return m.distance + m.roll_dist + (m.player_y - y) / PX
 
 # How far along the road the other car is right now, allowing for the trip its packet made.
+func at_of(r: Dictionary) -> float:
+	return float(r["d"]) + float(r["speed"]) * m.M_SPEED * clampf(clock - float(r["t"]), 0.0, 1.0)
+
 func rival_at() -> float:
-	return float(rival["d"]) + float(rival["speed"]) * m.M_SPEED * clampf(clock - float(rival["t"]), 0.0, 1.0)
+	return at_of(rival)
+
+func _closest() -> Dictionary:
+	if rivals.size() < 2:
+		return {} if rivals.is_empty() else rivals.values()[0]
+	var best := {}
+	var near := INF
+	for r: Dictionary in rivals.values():
+		var off := absf(at_of(r) - float(m.distance)) + (1000000.0 if float(r["finish"]) > 0.0 else 0.0)
+		if off < near:
+			near = off
+			best = r
+	return best
+
+# How far the first one is ahead of me. Below zero when that is me.
+func _behind_first() -> float:
+	var gap := -INF
+	for r: Dictionary in rivals.values():
+		gap = maxf(gap, at_of(r) - float(m.distance))
+	return 0.0 if rivals.is_empty() else gap
+
+func _is_ahead(who: int) -> bool:
+	var gap := at_of(rivals[who]) - float(m.distance)
+	return gap > 0.0 or (gap == 0.0 and who < slot)
+
+# My place at this moment.
+func place_now() -> int:
+	if place > 0:
+		return place
+	var p := 1
+	for who: int in rivals:
+		var done := float(rivals[who]["finish"]) > 0.0
+		p += 1 if (done != knockout if done else _is_ahead(who)) else 0
+	return p
 
 func top_speed() -> float:
-	var gap := 0.0 if rival.is_empty() else rival_at() - float(m.distance)
-	return float(TOP_SPEED[m._current_car()["team"]]) + clampf((gap - 8.0) * 0.16, 0.0, CATCH_UP)
+	return float(TOP_SPEED[m._current_car()["team"]]) + clampf((_behind_first() - 8.0) * 0.16, 0.0, CATCH_UP)
 
 # Replaces the solo spawners. Same feel, but only one of us fills any stretch of road.
 func update_spawners(delta: float) -> void:
@@ -430,12 +588,11 @@ func update_spawners(delta: float) -> void:
 		m.next_emergency_dist = m.distance + m.fx_rng.randf_range(1550.0, 2050.0)
 		m._spawn_emergency_scene()
 
-	var gap := 0.0 if rival.is_empty() else rival_at() - float(m.distance)
-	var leading: bool = rival.is_empty() or gap < 0.0 or (gap == 0.0 and link != null and link.is_host)
+	var gap := _behind_first()
 	var max_cars := 3 if progress < 0.45 else (4 if progress < 1.0 else 5)
 	m.spawn_timer -= delta * m.PACE
 	if m.spawn_timer <= 0.0 and m.traffic.size() < max_cars:
-		if leading or not _rival_sees(ahead):
+		if not rivals.keys().any(func(who): return _is_ahead(who) and _sees(rivals[who], ahead)):
 			_spawn(progress, false)
 			m.spawn_timer = lerpf(1.95, 1.18, progress) + m.rng.randf_range(0.0, 0.35)
 		else:
@@ -443,7 +600,8 @@ func update_spawners(delta: float) -> void:
 	if m.speed < 158.0:
 		m.rear_spawn_timer -= delta * m.PACE
 		if m.rear_spawn_timer <= 0.0 and m.traffic.size() < max_cars + 1:
-			if not leading or not _rival_sees(road_at(wb.end.y + 75.0)):
+			var back := road_at(wb.end.y + 75.0)
+			if not rivals.keys().any(func(who): return not _is_ahead(who) and _sees(rivals[who], back)):
 				_spawn(progress, true)
 			m.rear_spawn_timer = m.rng.randf_range(2.3, 3.2)
 	else:
@@ -461,18 +619,24 @@ func _place(t: Dictionary) -> void:
 	else:
 		m.pickups.append({"kind": kind, "x": t["x"], "y": y, "is_ev": m._is_ev(), "w": 46.0, "h": 52.0, "pulse": 0.0})
 
-func _rival_sees(at: float) -> bool:
-	if rival.is_empty():
-		return false
-	var rel := at - rival_at()
+func _sees(r: Dictionary, at: float) -> bool:
+	var rel := at - at_of(r)
 	return rel > -80.0 and rel < 145.0
+
+# Is this spot between these distances from any of the others? Gives their number, or -1.
+func _who_near(at: float, back: float, front: float, driving := false) -> int:
+	for who: int in rivals:
+		var rel := at - at_of(rivals[who])
+		if rel > back and rel < front and not (driving and float(rivals[who]["finish"]) > 0.0):
+			return who
+	return -1
 
 func _spawn(progress: float, from_rear: bool) -> void:
 	var before: int = m.traffic.size()
 	m._spawn_traffic_car(progress, from_rear)
 	if m.traffic.size() > before:
 		m.traffic[-1].merge({"id": _next_car, "own": 0, "mirror": false}, true)
-		_next_car += 2
+		_next_car += 8
 
 # I hit it, so I drive it from now on.
 func claim(tc: Dictionary) -> void:
@@ -492,11 +656,10 @@ func move_mirror(tc: Dictionary, delta: float) -> void:
 
 # One of my cars left my view. Keep it for the other player if they may still meet it.
 func left_view(tc: Dictionary) -> void:
-	if not racing() or rival.is_empty() or bool(tc.get("mirror", false)) or bool(tc["wrecked"]) or not tc.has("id"):
+	if not racing() or rivals.is_empty() or bool(tc.get("mirror", false)) or bool(tc["wrecked"]) or not tc.has("id"):
 		return
 	var at := road_at(float(tc["y"]))
-	var rel := at - rival_at()
-	if rel > -90.0 and rel < 400.0 and parked.size() < 6:
+	if _who_near(at, -90.0, 400.0) >= 0 and parked.size() < 6:
 		tc["at"] = at
 		tc["enraged"] = false
 		parked.append(tc)
@@ -505,35 +668,33 @@ func _update_parked(delta: float) -> void:
 	for i in range(parked.size() - 1, -1, -1):
 		var tc: Dictionary = parked[i]
 		tc["at"] = float(tc["at"]) + float(tc["spd"]) * m.M_SPEED * delta
-		if rival.is_empty():
+		var at := float(tc["at"])
+		var who := _who_near(at, -60.0, 150.0, pack)
+		if who >= 0:
+			_give(tc, at, who)
 			parked.remove_at(i)
-			continue
-		var rel := float(tc["at"]) - rival_at()
-		if rel > -60.0 and rel < 150.0:
-			_give(tc, float(tc["at"]))
-			parked.remove_at(i)
-		elif rel < -90.0 or rel > 500.0:
+		elif _who_near(at, -90.0, 500.0) < 0:
 			parked.remove_at(i)
 
-func _give(tc: Dictionary, at: float) -> void:
+func _give(tc: Dictionary, at: float, who: int) -> void:
 	tc["own"] = mini(255, int(tc["own"]) + 1)
 	var b := _msg(Msg.GIVE)
 	_put_car(b, tc, at)
-	link.send(b.data_array)
+	link.send_to(who, b.data_array)
 
 # I stopped racing for a moment (pause or finish): hand over the cars the other player can see.
 func shed_traffic() -> void:
-	if not racing() or rival.is_empty():
+	if not racing() or rivals.is_empty():
 		return
 	for i in range(m.traffic.size() - 1, -1, -1):
 		var tc: Dictionary = m.traffic[i]
 		if not tc.has("id") or bool(tc["mirror"]) or bool(tc["wrecked"]):
 			continue
 		var at := road_at(float(tc["y"]))
-		var rel := at - rival_at()
-		if rel > -60.0 and rel < 150.0:
+		var who := _who_near(at, -60.0, 150.0, pack)
+		if who >= 0:
 			tc["enraged"] = false
-			_give(tc, at)
+			_give(tc, at, who)
 			m.traffic.remove_at(i)
 
 # The other car: smooth movement, contact and drafting. Called once per physics step.
@@ -542,30 +703,37 @@ func step(delta: float) -> void:
 	_shoved_cd = maxf(0.0, _shoved_cd - delta)
 	_my_shove_age += delta
 	_update_parked(delta)
-	if rival.is_empty():
+	for who: int in rivals:
+		_glide(rivals[who], delta)
+	for who: int in rivals:
+		if m.state != m.State.PLAYING or _touch_cd > 0.0 or m.invuln_timer > 0.0:
+			return
+		_touch(who)
+
+# Two cars side by side, or nose to tail.
+func _touch(who: int) -> void:
+	var r: Dictionary = rivals[who]
+	if bool(r["wrecked"]) or bool(r["safe"]) or float(r["finish"]) > 0.0:
 		return
-	_glide(delta)
-	if m.state != m.State.PLAYING or _touch_cd > 0.0 or bool(rival["wrecked"]) or bool(rival["safe"]) or float(rival["finish"]) > 0.0 or m.invuln_timer > 0.0:
-		return
-	var dx: float = float(rival["sx"]) - m.player_x
-	var dy: float = float(rival["sy"]) - m.player_y
+	var dx: float = float(r["sx"]) - m.player_x
+	var dy: float = float(r["sy"]) - m.player_y
 	var hw: float = m.PLAYER_W * 0.92
 	if absf(dx) >= hw or absf(dy) >= m.PLAYER_H * 0.92:
 		return
 	_touch_cd = 0.45
 	var dir := signf(dx)
 	if dir == 0.0:
-		dir = 1.0 if link != null and link.is_host else -1.0
-	var mid := (float(rival["sx"]) + float(m.player_x)) * 0.5
+		dir = 1.0 if slot < who else -1.0
+	var mid := (float(r["sx"]) + float(m.player_x)) * 0.5
 	m._emit_sparks(mid, m.player_y + dy * 0.5, 12, Color("#fde047"))
 	m.sfx.play_shunt()
 	m.shake = maxf(m.shake, 6.0)
 	Input.vibrate_handheld(45)
 	if m.boosting:
-		_shove(dir, 2)
+		_shove(dir, 2, who)
 		m.player_vx = -dir * 95.0
 	elif absf(m.player_vx) > 155.0 and signf(m.player_vx) == dir:
-		_shove(dir, 1)
+		_shove(dir, 1, who)
 		m.player_vx = -dir * 140.0
 		m.boost = minf(100.0, m.boost + 18.0)
 	else:
@@ -573,28 +741,29 @@ func step(delta: float) -> void:
 		if dy < -30.0 and absf(dx) < hw * 0.42:
 			m.speed = maxf(82.0, m.speed - 40.0)
 
-func _glide(delta: float) -> void:
-	var age := clampf(clock - float(rival["t"]), 0.0, 0.25)
+func _glide(r: Dictionary, delta: float) -> void:
+	var age := clampf(clock - float(r["t"]), 0.0, 0.25)
 	var pull := minf(1.0, 12.0 * delta)
-	var want_y := road_y(rival_at())
-	var want_x := clampf(float(rival["x"]) + float(rival["vx"]) * age, m.ROAD_LEFT, m.ROAD_RIGHT)
-	if absf(want_y - float(rival["sy"])) > 500.0:
-		rival["sy"] = want_y
-	rival["sy"] = lerpf(float(rival["sy"]) + (float(m.speed) - float(rival["speed"])) * m.PX_SPEED * delta, want_y, pull)
-	rival["sx"] = lerpf(float(rival["sx"]), want_x, pull)
-	rival["spin"] = float(rival["spin"]) + 9.0 * delta if bool(rival["wrecked"]) else 0.0
+	var want_y := road_y(at_of(r))
+	var want_x := clampf(float(r["x"]) + float(r["vx"]) * age, m.ROAD_LEFT, m.ROAD_RIGHT)
+	if absf(want_y - float(r["sy"])) > 500.0:
+		r["sy"] = want_y
+	r["sy"] = lerpf(float(r["sy"]) + (float(m.speed) - float(r["speed"])) * m.PX_SPEED * delta, want_y, pull)
+	r["sx"] = lerpf(float(r["sx"]), want_x, pull)
+	r["spin"] = float(r["spin"]) + 9.0 * delta if bool(r["wrecked"]) else 0.0
 
-func _shove(dir: float, power: int) -> void:
+func _shove(dir: float, power: int, who: int) -> void:
 	_my_shove_age = 0.0
+	_shoved_who = who
 	if not racing():
 		return
 	var b := _msg(Msg.SHOVE)
 	b.put_8(int(dir))
 	b.put_u8(power)
-	link.send(b.data_array)
+	link.send_to(who, b.data_array)
 
-func _got_shoved(dir: float, power: int) -> void:
-	if m.state != m.State.PLAYING or m.invuln_timer > 0.0 or _shoved_cd > 0.0 or rival.is_empty() or absf(rival_at() - m.distance) > 40.0:
+func _got_shoved(dir: float, power: int, from: int) -> void:
+	if m.state != m.State.PLAYING or m.invuln_timer > 0.0 or _shoved_cd > 0.0 or not rivals.has(from) or absf(at_of(rivals[from]) - m.distance) > 40.0:
 		return
 	_shoved_cd = 0.4
 	_touch_cd = 0.45
@@ -604,10 +773,22 @@ func _got_shoved(dir: float, power: int) -> void:
 	m._take_damage(0.5 if power == 1 else 1.0)
 
 # ─── THE MISSILE ──────────────────────────────────────────────────────────────
-# It always goes for number 1, so only the one behind can carry it. In front, the crate holds nitro.
+# It goes for the car just ahead of you, so whoever is first cannot carry it. There the crate holds nitro.
 
 func behind() -> bool:
-	return racing() and not rival.is_empty() and float(rival["finish"]) <= 0.0 and rival_at() - float(m.distance) > 4.0
+	return _target() >= 0
+
+# The next one ahead of me who is still driving, or -1.
+func _target() -> int:
+	var best := -1
+	var near := INF
+	if racing():
+		for who: int in rivals:
+			var gap := at_of(rivals[who]) - float(m.distance)
+			if gap > 4.0 and gap < near and float(rivals[who]["finish"]) <= 0.0:
+				near = gap
+				best = who
+	return best
 
 func open_crate() -> void:
 	if behind():
@@ -618,28 +799,31 @@ func open_crate() -> void:
 		m._add_popup(m.player_x, m.player_y - 60.0, "NITRO", Color("#ffc94d"), false)
 
 func can_fire() -> bool:
-	return behind() and outgoing.is_empty() and not bool(rival["wrecked"])
+	return behind() and outgoing.is_empty() and not bool(rivals[_target()]["wrecked"])
 
 func launch() -> void:
-	var lands := clock + clampf((rival_at() - float(m.distance)) / 90.0, 1.3, 2.6)
+	var who := _target()
+	if who < 0:
+		return
+	var lands := clock + clampf((at_of(rivals[who]) - float(m.distance)) / 90.0, 1.3, 2.6)
 	var b := _msg(Msg.MISSILE)
 	b.put_float(lands)
-	link.send(b.data_array)
-	outgoing = {"from": clock, "t": lands, "x": float(m.player_x), "y": float(m.player_y) - 44.0}
+	link.send_to(who, b.data_array)
+	outgoing = {"who": who, "from": clock, "t": lands, "x": float(m.player_x), "y": float(m.player_y) - 44.0}
 	m.sfx.play("missile")
 
-func _got_missile(lands: float) -> void:
+func _got_missile(lands: float, from: int) -> void:
 	if not incoming.is_empty() or m.state != m.State.PLAYING:
-		_boom(false)
+		_boom(false, from)
 		return
-	incoming = {"t": clampf(lands, clock + 1.0, clock + 3.0), "x": float(m.player_x), "y": m._world_bounds().end.y + 60.0}
+	incoming = {"who": from, "t": clampf(lands, clock + 1.0, clock + 3.0), "x": float(m.player_x), "y": m._world_bounds().end.y + 60.0}
 	m.sfx.play_horn()
 	Input.vibrate_handheld(60)
 
-func _boom(hit: bool) -> void:
+func _boom(hit: bool, who: int) -> void:
 	var b := _msg(Msg.BOOM)
 	b.put_u8(1 if hit else 0)
-	link.send(b.data_array)
+	link.send_to(who, b.data_array)
 
 func _fly_missiles(delta: float) -> void:
 	if not outgoing.is_empty():
@@ -647,9 +831,10 @@ func _fly_missiles(delta: float) -> void:
 		var p := clampf((clock - float(outgoing["from"])) / whole, 0.0, 1.0)
 		var up := float(m.player_y) - 44.0
 		var goal: float = m._world_bounds().position.y - 80.0
-		if not rival.is_empty():
-			goal = maxf(goal, float(rival["sy"]) + 30.0)
-			outgoing["x"] = lerpf(float(outgoing["x"]), float(rival["sx"]), minf(1.0, 4.0 * delta))
+		var to: Dictionary = rivals.get(int(outgoing["who"]), {})
+		if not to.is_empty():
+			goal = maxf(goal, float(to["sy"]) + 30.0)
+			outgoing["x"] = lerpf(float(outgoing["x"]), float(to["sx"]), minf(1.0, 4.0 * delta))
 		outgoing["y"] = lerpf(up, goal, p)
 		if clock > float(outgoing["t"]) + 1.5: # no answer
 			outgoing = {}
@@ -672,16 +857,18 @@ func _fly_missiles(delta: float) -> void:
 	else:
 		m._add_popup(m.player_x, m.player_y - 60.0, "DODGED!", Color("#86efac"), false)
 		m.boost = minf(100.0, m.boost + 20.0)
+	var who := int(incoming["who"])
 	incoming = {}
-	_boom(hit)
+	_boom(hit, who)
 
-func _got_boom(hit: bool) -> void:
-	if outgoing.is_empty():
+func _got_boom(hit: bool, from: int) -> void:
+	if outgoing.is_empty() or int(outgoing["who"]) != from:
 		return
-	if hit and not rival.is_empty():
-		m._emit_sparks(float(rival["sx"]), float(rival["sy"]), 22, Color("#ff6b4a"))
-		m._emit_smoke(float(rival["sx"]), float(rival["sy"]), 5, 13.0)
+	if hit and rivals.has(from):
+		m._emit_sparks(float(rivals[from]["sx"]), float(rivals[from]["sy"]), 22, Color("#ff6b4a"))
+		m._emit_smoke(float(rivals[from]["sx"]), float(rivals[from]["sy"]), 5, 13.0)
 		_my_shove_age = 0.0
+		_shoved_who = from
 		m.score += 500
 	outgoing = {}
 	_banner("HIT!" if hit else "MISSED", "+500" if hit else "")
@@ -702,10 +889,11 @@ func draw_warning() -> void:
 	m._say(Vector2(60.0, m._vp().y * 0.5 + 70.0), "MISSILE! SWERVE!", HORIZONTAL_ALIGNMENT_CENTER, 420.0, 26, Color("#ff6b4a"), true)
 
 func drafting() -> bool:
-	if rival.is_empty() or bool(rival["wrecked"]):
-		return false
-	var dy: float = m.player_y - float(rival["sy"])
-	return absf(float(rival["sx"]) - m.player_x) < 30.0 and dy > 54.0 and dy < 170.0
+	for r: Dictionary in rivals.values():
+		var dy: float = m.player_y - float(r["sy"])
+		if not bool(r["wrecked"]) and absf(float(r["sx"]) - m.player_x) < 30.0 and dy > 54.0 and dy < 170.0:
+			return true
+	return false
 
 # Wrecks and empty tanks cost time, not the race.
 func respawn() -> void:
@@ -734,32 +922,38 @@ func finished() -> void:
 		_send_state()
 	_judge()
 
-# Both games compare the same two times, so they always agree.
+# Every game compares the same times, so all agree. In a knockout the time is when you were out.
 func _judge() -> void:
 	if verdict != "":
 		return
-	var theirs := 0.0 if rival.is_empty() else float(rival["finish"])
+	if link != null and link.others().any(func(who): return not rivals.has(who)):
+		return # not everyone has said where they are
 	if my_finish <= 0.0:
-		# Still driving while the other one is out. If I am crashing right now, wait: I was out later, so I win anyway.
-		if knockout and theirs > 0.0 and clock > theirs and m.state != m.State.DYING:
+		# Still driving while all the others are out. If I am crashing right now, wait: I was out later, so I win anyway.
+		if knockout and not rivals.is_empty() and m.state != m.State.DYING and rivals.values().all(func(r): return float(r["finish"]) > 0.0 and clock > float(r["finish"])):
 			_decide("WIN")
 			m._finish_run(true)
 		return
-	if link == null:
-		_decide("ALONE")
-	elif rival.is_empty():
+	if rivals.is_empty():
+		if link == null:
+			_decide("ALONE")
 		return
-	elif theirs > 0.0:
-		var first := my_finish < theirs
-		if my_finish == theirs:
-			_decide("WIN" if link.is_host else "LOSE")
+	var p := 1
+	for who: int in rivals:
+		var theirs := float(rivals[who]["finish"])
+		if theirs == my_finish:
+			p += 1 if who < slot else 0
+		elif theirs > 0.0:
+			p += 1 if (theirs < my_finish) != knockout else 0
+		elif float(rivals[who]["t"]) > my_finish: # still driving
+			p += 1 if knockout else 0
 		else:
-			_decide("WIN" if first != knockout else "LOSE")
-	elif float(rival["t"]) > my_finish: # they are still driving
-		_decide("LOSE" if knockout else "WIN")
+			return
+	_decide("WIN" if p == 1 else "LOSE", p)
 
-func _decide(what: String) -> void:
+func _decide(what: String, p := 1) -> void:
 	verdict = what
+	place = p
 	m.stars[1] = verdict == "WIN"
 	if verdict != "ALONE":
 		m.save.data["duels"] = int(m.save.data["duels"]) + 1
@@ -805,11 +999,10 @@ func _send_state() -> void:
 	b.put_u8(int(clampf(m.hearts, 0.0, 5.0) * 40.0))
 	b.put_float(my_finish)
 	var cars: Array = []
-	if not halted and not rival.is_empty():
+	if not halted and not rivals.is_empty():
 		for tc in m.traffic:
 			if tc.has("id") and not bool(tc["mirror"]) and cars.size() < MAX_CARS:
-				var rel := road_at(float(tc["y"])) - rival_at()
-				if rel > -95.0 and rel < 190.0:
+				if _who_near(road_at(float(tc["y"])), -95.0, 190.0) >= 0:
 					cars.append(tc)
 	b.put_u8(cars.size())
 	for tc in cars:
@@ -842,72 +1035,79 @@ func _get_car(b: StreamPeerBuffer) -> Dictionary:
 static func _sane(v: float, low: float, high: float) -> bool:
 	return is_finite(v) and v >= low and v <= high
 
-func _receive(bytes: PackedByteArray) -> void:
+func _receive(bytes: PackedByteArray, from: int) -> void:
 	var b := StreamPeerBuffer.new()
 	b.data_array = bytes
 	var kind := b.get_u8()
 	var size := bytes.size()
-	if kind == Msg.HELLO and size >= 2:
+	if kind == Msg.HELLO and size >= 2 and not link.is_pack:
 		if b.get_u8() != PROTOCOL or size != 8:
 			_lost("UPDATE BOTH GAMES")
 			return
 		rival_id = b.get_u32()
 		rival_car = clampi(b.get_u8(), 0, 1)
 		rival_wants = b.get_u8() == 1
+		people = {from: {"id": rival_id, "car": rival_car}}
 		_hello_seen = true
-	elif not _hello_seen:
+	elif not _hello_seen and not link.is_pack:
 		return
-	elif kind == Msg.START and size == 10 and not link.is_host and my_ready:
+	elif kind == Msg.START and size == 10 and not link.is_host and my_ready and from < link.me():
 		var race_seed := b.get_u32() & 0x7fffffff
 		var delay := b.get_float()
 		if _sane(delay, 0.0, 5.0):
 			begin(race_seed, maxf(0.3, delay), b.get_u8() == 1)
 	elif kind == Msg.STATE and size >= STATE_BYTES and versus:
-		_got_state(b, size)
+		_got_state(b, size, from)
 	elif kind == Msg.SHOVE and size == 3 and versus:
 		var dir := b.get_8()
 		var power := b.get_u8()
 		if absi(dir) == 1 and (power == 1 or power == 2):
-			_got_shoved(float(dir), power)
+			_got_shoved(float(dir), power, from)
 	elif kind == Msg.GIVE and size == 1 + CAR_BYTES and versus:
 		var c := _get_car(b)
 		if not c.is_empty():
-			_got_given(c)
+			_got_given(c, from)
 	elif kind == Msg.MISSILE and size == 5 and versus:
 		var lands := b.get_float()
 		if _sane(lands, 0.0, 100000.0) and racing():
-			_got_missile(lands)
+			_got_missile(lands, from)
 	elif kind == Msg.BOOM and size == 2 and versus:
-		_got_boom(b.get_u8() == 1)
+		_got_boom(b.get_u8() == 1, from)
 	elif kind == Msg.READY and size == 1:
 		rival_ready = true
+		_ready_ones[from] = true
 	elif kind == Msg.PING and size == 5:
 		var stamp := b.get_u32()
 		var p := _msg(Msg.PONG)
 		p.put_u32(stamp)
 		p.put_float(clock)
-		link.send(p.data_array, false)
+		link.send_to(from, p.data_array, false)
 	elif kind == Msg.PONG and size == 9:
 		var trip := float((int(_uptime * 1000.0) & 0xffffffff) - b.get_u32()) / 1000.0
 		if _sane(trip, 0.0, 3.0):
-			_rtt = lerpf(_rtt, trip, 0.4)
-			_tune_clock(b.get_float(), trip)
+			_rtts[from] = lerpf(float(_rtts.get(from, 0.1)), trip, 0.4)
+			if from == link.others().min():
+				_tune_clock(b.get_float(), trip)
 	elif kind == Msg.BYE and size == 1:
-		_lost("")
+		if link.is_pack:
+			link.drop(from)
+		else:
+			_lost("")
 		return
 	else:
 		return
 	_silence = 0.0
+	_quiet[from] = 0.0
 
 # The guest nudges its clock towards the host's, trusting only the quickest round trips.
 func _tune_clock(theirs: float, trip: float) -> void:
 	_best_trip = minf(_best_trip * 1.03, trip)
 	if link.is_host or not versus or my_finish > 0.0 or trip > _best_trip * 1.25 + 0.01 or not _sane(theirs, 0.0, 100000.0):
 		return
-	if clock > 0.0 and (rival.is_empty() or float(rival["finish"]) <= 0.0):
+	if clock > 0.0 and rivals.values().all(func(r): return float(r["finish"]) <= 0.0):
 		clock += clampf(theirs + trip * 0.5 - clock, -0.05, 0.05)
 
-func _got_state(b: StreamPeerBuffer, size: int) -> void:
+func _got_state(b: StreamPeerBuffer, size: int, from: int) -> void:
 	var seq := b.get_u32()
 	var t := b.get_float()
 	var d := b.get_float()
@@ -922,34 +1122,36 @@ func _got_state(b: StreamPeerBuffer, size: int) -> void:
 		return
 	if not (_sane(t, -10.0, 100000.0) and _sane(d, 0.0, LONG_ROAD + 9000.0) and _sane(x, 0.0, 540.0) and _sane(spd, 0.0, 600.0) and _sane(vx, -900.0, 900.0) and _sane(fin, 0.0, 100000.0)):
 		return
-	if not rival.is_empty() and seq <= int(rival["seq"]):
+	if rivals.has(from) and seq <= int(rivals[from]["seq"]):
 		return # arrived late
 	if absf(t - clock) > 30.0:
 		return # left over from the race before
 	var wrecked := flags & 4 != 0
-	if rival.is_empty():
-		rival = {"sx": x, "sy": road_y(d), "spin": 0.0, "wrecked": false, "finish": 0.0}
-	if wrecked and not bool(rival["wrecked"]) and _my_shove_age < 3.0 and m.state == m.State.PLAYING:
+	if not rivals.has(from):
+		_learn_names()
+		rivals[from] = {"who": from, "sx": x, "sy": road_y(d), "spin": 0.0, "wrecked": false, "finish": 0.0}
+	var r: Dictionary = rivals[from]
+	if wrecked and not bool(r["wrecked"]) and _my_shove_age < 3.0 and _shoved_who == from and m.state == m.State.PLAYING:
 		_banner("RIVAL KO!", "+1000")
 		m.takedowns += 1
 		m.score += 1000
 		m.boost = 100.0
 		m.sfx.play_takedown()
-	if wrecked and not bool(rival["wrecked"]):
-		m._emit_sparks(float(rival["sx"]), float(rival["sy"]), 24, Color("#f97316"))
-		m._emit_smoke(float(rival["sx"]), float(rival["sy"]), 6, 14.0)
-	rival.merge({"seq": seq, "t": t, "d": d, "x": x, "speed": spd, "vx": vx, "boost": flags & 1 != 0, "brake": flags & 2 != 0, "wrecked": wrecked, "safe": flags & 8 != 0, "hearts": hearts}, true)
-	if fin > 0.0 and float(rival["finish"]) <= 0.0:
-		rival["finish"] = fin
+	if wrecked and not bool(r["wrecked"]):
+		m._emit_sparks(float(r["sx"]), float(r["sy"]), 24, Color("#f97316"))
+		m._emit_smoke(float(r["sx"]), float(r["sy"]), 6, 14.0)
+	r.merge({"seq": seq, "t": t, "d": d, "x": x, "speed": spd, "vx": vx, "boost": flags & 1 != 0, "brake": flags & 2 != 0, "wrecked": wrecked, "safe": flags & 8 != 0, "hearts": hearts}, true)
+	if fin > 0.0 and float(r["finish"]) <= 0.0:
+		r["finish"] = fin
 
 	var listed := {}
 	for i in count:
 		var c := _get_car(b)
 		if not c.is_empty():
 			listed[int(c["id"])] = true
-			_got_car(c, t)
+			_got_car(c, t, from)
 	for i in range(m.traffic.size() - 1, -1, -1):
-		if bool(m.traffic[i].get("mirror", false)) and not listed.has(int(m.traffic[i]["id"])):
+		if bool(m.traffic[i].get("mirror", false)) and int(m.traffic[i].get("net_from", from)) == from and not listed.has(int(m.traffic[i]["id"])):
 			m.traffic.remove_at(i)
 
 func _find_car(id: int) -> Dictionary:
@@ -958,7 +1160,7 @@ func _find_car(id: int) -> Dictionary:
 			return tc
 	return {}
 
-func _got_car(c: Dictionary, t: float) -> void:
+func _got_car(c: Dictionary, t: float, from: int) -> void:
 	var tc := _find_car(int(c["id"]))
 	if tc.is_empty():
 		var y := road_y(float(c["at"]))
@@ -968,17 +1170,19 @@ func _got_car(c: Dictionary, t: float) -> void:
 		tc = _make_car(c)
 		tc["y"] = y
 		m.traffic.append(tc)
-	elif not bool(tc["mirror"]):
-		# We both think we drive it: the newer claim wins, and the host wins a tie.
-		if int(c["own"]) < int(tc["own"]) or (int(c["own"]) == int(tc["own"]) and link.is_host):
+	elif not bool(tc["mirror"]) or int(tc.get("net_from", from)) != from:
+		# Two of us think they drive it: the newer claim wins, and the lower number wins a tie.
+		var owner := int(tc["net_from"]) if bool(tc["mirror"]) else slot
+		if int(c["own"]) < int(tc["own"]) or (int(c["own"]) == int(tc["own"]) and owner < from):
 			return
 	if int(c["flags"]) & 1 and not bool(tc["wrecked"]):
 		m._emit_sparks(float(tc["x"]), float(tc["y"]), 14, Color("#fde047"))
 	_copy_car(tc, c)
 	tc["mirror"] = true
 	tc["net_t"] = t
+	tc["net_from"] = from
 
-func _got_given(c: Dictionary) -> void:
+func _got_given(c: Dictionary, _from: int) -> void:
 	var tc := _find_car(int(c["id"]))
 	if tc.is_empty():
 		if m.traffic.size() >= 8 or m.state == m.State.WIN or m.state == m.State.EMPTY:
@@ -1011,47 +1215,103 @@ func _make_car(c: Dictionary) -> Dictionary:
 # ─── DRAWING ──────────────────────────────────────────────────────────────────
 
 const RIVAL_COLORS := [Color("#facc15"), Color("#2563eb")] # never the same as your own car
+const PACK_COLORS: Array[Color] = [Color("#facc15"), Color("#3b82f6"), Color("#22c55e"), Color("#e879f9"), Color("#fb7a3c")] # one for each number
+
+func color_of(who: int) -> Color:
+	return PACK_COLORS[clampi(who, 0, 4)] if pack else RIVAL_COLORS[rival_car]
+
+func car_of(who: int) -> int:
+	return int(people[who]["car"]) if people.has(who) else rival_car
 
 func draw_rival() -> void:
-	if not versus or rival.is_empty() or float(rival["finish"]) > 0.0:
+	if versus:
+		for who: int in rivals:
+			_draw_one(who, rivals[who])
+
+func _draw_one(who: int, r: Dictionary) -> void:
+	if float(r["finish"]) > 0.0:
 		return
-	var x := float(rival["sx"])
-	var y := float(rival["sy"])
+	var x := float(r["sx"])
+	var y := float(r["sy"])
 	var wb: Rect2 = m._world_bounds()
 	if y < wb.position.y or y > wb.end.y:
 		return
 	m._on_bend(y)
-	var ev := rival_car == 0
-	var wrecked := bool(rival["wrecked"])
-	if bool(rival["safe"]) and not wrecked and float(rival["speed"]) > 0.0 and int(m.wave_time * 18.0) % 2 == 0:
+	var ev := car_of(who) == 0
+	var wrecked := bool(r["wrecked"])
+	if bool(r["safe"]) and not wrecked and float(r["speed"]) > 0.0 and int(m.wave_time * 18.0) % 2 == 0:
 		return
-	var tilt := float(rival["spin"]) if wrecked else clampf(float(rival["vx"]) / 480.0, -0.25, 0.25)
+	var tilt := float(r["spin"]) if wrecked else clampf(float(r["vx"]) / 480.0, -0.25, 0.25)
 	if m._is_dark() and not wrecked:
-		m._draw_night_headlamp_beams(x, y, m.PLAYER_W, m.PLAYER_H, tilt, ev, bool(rival["boost"]))
-	if bool(rival["boost"]):
+		m._draw_night_headlamp_beams(x, y, m.PLAYER_W, m.PLAYER_H, tilt, ev, bool(r["boost"]))
+	if bool(r["boost"]):
 		var col := Color(0.18, 0.9, 1.0, 0.55) if ev else Color(1.0, 0.53, 0.0, 0.8)
 		for side: float in [-9.0, 9.0]:
 			m.draw_line(Vector2(x + side, y + 30.0), Vector2(x + side, y + 72.0), col, 4.0)
-	var body: Color = RIVAL_COLORS[rival_car]
-	m._draw_car_shape(x, y, m.PLAYER_W, m.PLAYER_H, body.darkened(0.45) if wrecked else body, Color("#0f172a") if ev else Color("#f8fafc"), tilt, true, ev, "cyber" if ev else "muscle", false, m._is_dark(), bool(rival["brake"]), bool(rival["boost"]))
-	m._draw_life(x, y - 40.0, float(rival["hearts"]), 5)
+	var body := color_of(who)
+	m._draw_car_shape(x, y, m.PLAYER_W, m.PLAYER_H, body.darkened(0.45) if wrecked else body, Color("#0f172a") if ev else Color("#f8fafc"), tilt, true, ev, "cyber" if ev else "muscle", false, m._is_dark(), bool(r["brake"]), bool(r["boost"]))
+	m._draw_life(x, y - 40.0, float(r["hearts"]), 5)
 
 func draw_progress(from: float, to: float, top: float) -> void:
-	if not versus or rival.is_empty():
+	if not versus or rivals.is_empty():
 		return
-	var at := rival_at()
-	m.draw_rect(Rect2(lerpf(from, to, clampf(m.leg_share(at), 0.0, 1.0)) - 3.0, top, 6.0, 10.0), RIVAL_COLORS[rival_car])
-	var gap := int(at - m.distance)
-	if absi(gap) >= 60 and float(rival["finish"]) <= 0.0 and m.state != m.State.WIN and m.state != m.State.EMPTY: # off screen
-		var up := gap > 0
+	var next := {} # the nearest one out of sight, ahead (true) and behind (false)
+	for who: int in rivals:
+		var at := at_of(rivals[who])
+		m.draw_rect(Rect2(lerpf(from, to, clampf(m.leg_share(at), 0.0, 1.0)) - 3.0, top, 6.0, 10.0), color_of(who))
+		var gap := int(at - m.distance)
+		if absi(gap) >= 60 and float(rivals[who]["finish"]) <= 0.0:
+			var up := gap > 0
+			if not next.has(up) or absi(gap) < absi(int(next[up][0])):
+				next[up] = [gap, who]
+	if m.state == m.State.WIN or m.state == m.State.EMPTY:
+		return
+	for up: bool in next:
 		var tip := Vector2(W_MID, m._hud_h() - m.safe_top + 72.0 if up else m._vp().y - m.safe_top - 34.0) # the bar draws below the cut-out
 		var d := -1.0 if up else 1.0
-		m.draw_colored_polygon(PackedVector2Array([tip + Vector2(-34.0, 9.0 * d), tip + Vector2(-46.0, -5.0 * d), tip + Vector2(-22.0, -5.0 * d)]), RIVAL_COLORS[rival_car])
-		m._say(tip + Vector2(-14.0, 6.0), "%d M" % absi(gap), HORIZONTAL_ALIGNMENT_LEFT, 130.0, 17, Color.WHITE, true)
+		m.draw_colored_polygon(PackedVector2Array([tip + Vector2(-34.0, 9.0 * d), tip + Vector2(-46.0, -5.0 * d), tip + Vector2(-22.0, -5.0 * d)]), color_of(int(next[up][1])))
+		m._say(tip + Vector2(-14.0, 6.0), "%d M" % absi(int(next[up][0])), HORIZONTAL_ALIGNMENT_LEFT, 130.0, 17, Color.WHITE, true)
+	if pack:
+		m._say(Vector2(m.ROAD_LEFT + 14.0, m._hud_h() - m.safe_top + 40.0), PLACES[place_now() - 1], HORIZONTAL_ALIGNMENT_LEFT, 120.0, 26, Color("#ffc94d"), true)
+
+const PLACES: Array[String] = ["1ST", "2ND", "3RD", "4TH", "5TH"]
+
+# Everyone in order: whoever is done first, then the ones still driving.
+func standings() -> Array[int]:
+	var out: Array[int] = [slot]
+	out.assign(rivals.keys() + [slot])
+	var key := func(who: int) -> Array:
+		var done: float = my_finish if who == slot else float(rivals[who]["finish"])
+		var at: float = float(m.distance) if who == slot else at_of(rivals[who])
+		return [1 if (done > 0.0) == knockout else 0, -done if knockout else done if done > 0.0 else -at]
+	out.sort_custom(func(a, b):
+		var ka: Array = key.call(a)
+		var kb: Array = key.call(b)
+		if ka[0] != kb[0]:
+			return ka[0] < kb[0]
+		return ka[1] < kb[1] if ka[1] != kb[1] else a < b)
+	return out
+
+# The cars in the order they came in, yours a little bigger.
+func draw_standings(cy: float) -> void:
+	var order := standings()
+	var step := minf(100.0, 380.0 / float(order.size()))
+	for i in order.size():
+		var who := order[i]
+		var x := W_MID + (float(i) - float(order.size() - 1) * 0.5) * step
+		var mine := who == slot
+		var index: int = car_index() if mine else car_of(who)
+		var big := 1.0 if mine else 0.84
+		if mine:
+			m._pixel_box(Rect2(x - 32.0, cy - 160.0, 64.0, 116.0), m.INK_SOFT, m.SUN, 3.0)
+		m._draw_car_shape(x, cy - 114.0, 40.0 * big, 72.0 * big, m._current_car()["body_color"] if mine else color_of(who), Color("#0f172a") if index == 0 else Color("#f8fafc"), 0.0, true, index == 0, "cyber" if index == 0 else "muscle", true, false)
+		m._say(Vector2(x - 32.0, cy - 54.0), PLACES[i], HORIZONTAL_ALIGNMENT_CENTER, 64.0, 17, m.SUN if i == 0 else m.CREAM)
 
 const W_MID := 270.0
 
 func result_title() -> String:
+	if pack and place > 0 and verdict != "ALONE":
+		return "YOU WIN!" if place == 1 else PLACES[place - 1]
 	match verdict:
 		"WIN": return "YOU WIN!"
 		"LOSE": return "OUT!" if knockout else "2ND"
