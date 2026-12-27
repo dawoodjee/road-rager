@@ -12,7 +12,8 @@ extends RefCounted
 const PACK := "res://ads/pack.json"
 const SIZES := {"board": Vector2(64, 53), "poster": Vector2(54, 71), "screen": Vector2(52, 72), "banner": Vector2(130, 14), "product": Vector2(48, 64)}
 const LARGEST := 1024 # dots along one side of a picture
-const MOST := 40 # ads in one pack
+const MOST := 60 # ads in one pack
+const COUNTED := 80 # different ads the save counts
 const SEEN := 0.8 # seconds in full view before it counts
 const OFF := 13.0 # from the edge of the road to the frame
 const PLANE_X := 34.0 # its line, from the edge of the road: over the water, clear of the cars
@@ -65,7 +66,12 @@ func _take(one: Dictionary, folder: String, today: String) -> void:
 	if (from != "" and today < from) or (until != "" and today > until):
 		return
 	var frames := clampi(int(one["frames"]), 1, 12) if typeof(one.get("frames")) == TYPE_FLOAT and is_finite(one["frames"]) else 1
-	ads.append({"id": id, "kind": kind, "scene": _word(one, "scene").substr(0, 12), "name": _word(one, "name").to_upper().substr(0, 14), "pic": _picture(folder.path_join(_word(one, "picture").get_file()), kind, frames), "frames": frames})
+	var lands: Array[String] = []
+	if typeof(one.get("in")) == TYPE_ARRAY:
+		for land: Variant in one["in"]:
+			if typeof(land) == TYPE_STRING and lands.size() < 20:
+				lands.append((land as String).to_upper())
+	ads.append({"id": id, "kind": kind, "in": lands, "scene": _word(one, "scene").substr(0, 12), "name": _word(one, "name").to_upper().substr(0, 14), "pic": _picture(folder.path_join(_word(one, "picture").get_file()), kind, frames), "frames": frames})
 
 # The picture, or null when it is not there, cannot be read, is far too big, or has the wrong shape.
 func _picture(path: String, kind: String, frames: int) -> Texture2D:
@@ -78,12 +84,23 @@ func _picture(path: String, kind: String, frames: int) -> Texture2D:
 	var shape := float(pic.get_width()) / float(frames) / float(pic.get_height())
 	return pic if absf(shape / (want.x / want.y) - 1.0) < 0.08 else null
 
+# What can hang here. A board or a screen is from this country when the pack has one, and artists and planes go everywhere.
+func _fits_here(kinds: Array[String], country: String) -> Array:
+	var out: Array = []
+	for kind in kinds:
+		var all := ads.filter(func(a): return a["kind"] == kind)
+		var home := all.filter(func(a): return country in a["in"])
+		var free := all.filter(func(a): return (a["in"] as Array).is_empty())
+		out.append_array(home if not home.is_empty() and kind in ["board", "screen"] else home + free)
+	return out
+
 # Every ad gets its turn before one comes back.
 func _draw_one(kinds: Array[String]) -> Dictionary:
-	var place := "+".join(kinds)
+	var country := str(m._road().get("country", ""))
+	var place := "+".join(kinds) + country
 	var left: Array = _hat.get(place, [])
 	if left.is_empty():
-		left = ads.filter(func(a): return a["kind"] in kinds)
+		left = _fits_here(kinds, country)
 		for i in range(left.size() - 1, 0, -1):
 			var j := dice.randi_range(0, i)
 			var keep: Dictionary = left[i]
@@ -329,7 +346,7 @@ func product(scene: String) -> Dictionary:
 
 func saw(id: String) -> void:
 	var seen: Dictionary = m.save.data["signs_seen"]
-	if seen.has(id) or seen.size() < MOST * 2:
+	if seen.has(id) or seen.size() < COUNTED:
 		seen[id] = int(seen.get(id, 0)) + 1
 
 # One for a screen on a house in the city, or nothing when the pack has none.

@@ -120,6 +120,8 @@ const TAKEDOWN_EV_ROASTS := [
 	"NOISE CANCELLED!",
 ]
 
+const RAGE_LINES: Array[String] = ["POLITELY FURIOUS", "I DID SIGNAL!", "THIS IS A SCHOOL ZONE!", "MANNERS, PEOPLE!", "I PAID MY ROAD TAX!", "KEEP LEFT, PASS RIGHT!"]
+
 const TAKEDOWN_GAS_ROASTS := [
 	"UNPLUGGED!",
 	"0% DEAD!",
@@ -141,11 +143,15 @@ const SERVICE := {
 static func spared(car: Dictionary) -> bool:
 	return str(car.get("service", "")) in ["ambulance", "fire"]
 
-# Who waits at the end of a road. A level names one with "who", the rest get the car.
+# Who waits at the end of a road, see villains.gd. A level names one with "who". If that one is still licking its wounds, another comes.
 const BOSSES := {
-	"car": {"name": "BOSS", "w": 40.0, "h": 74.0},
-	"blaze": {"name": "BLAZE", "w": 26.0, "h": 64.0}, # a burning biker, leaves flames on the road
-	"ufo": {"name": "UFO", "w": 60.0, "h": 60.0}, # flies ahead, fires a beam, then comes down beside you
+	"car": {"name": "BOSS", "w": 48.0, "h": 88.0},
+	"edisun": {"name": "EDISUN", "w": 50.0, "h": 92.0}, # its autopilot lunges too far
+	"rivet": {"name": "RIVET", "w": 56.0, "h": 98.0}, # loses its camping gear
+	"grandpa": {"name": "GRANDPA MOTORS", "w": 58.0, "h": 112.0}, # leaks oil
+	"bye": {"name": "B.Y.E.", "w": 46.0, "h": 86.0}, # swaps its battery once
+	"blaze": {"name": "BLAZE", "w": 42.0, "h": 98.0}, # a burning biker, leaves flames on the road
+	"ufo": {"name": "UFO", "w": 76.0, "h": 76.0}, # flies ahead, fires a beam, then comes down beside you
 }
 const HOTHEAD_SIZE := Vector2(35.0, 63.0) # the same body as CrimsonGT, so the same size
 
@@ -973,28 +979,28 @@ const LEG := 3000.0 # metres to the next road in endless mode
 # "bends" is the shape of the road: how far it swings to the side and how long that takes, twice, in pixels.
 # Optional: cars (extra cars at once), oil (share of hazards that are oil), heavy and hot (how common trucks and hotheads are), cast (which cars drive here).
 const LEVELS := [
-	{"name": "SUNNY MILE", "goal": {"life": 4.0}, "place": "LESSON 1", "look": "VECTOR", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0, "story": ["JUSTICE RAGER JR CANNOT DRIVE.", "SO HE PLAYS A VIDEO GAME."]},
-	{"name": "PIXEL PIER", "goal": {"points": 20000}, "place": "LESSON 2", "look": "PIXEL", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0},
-	{"name": "NIGHT SWIM", "goal": {"time": 60.0}, "place": "LESSON 3", "look": "SYNTH", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0, "who": "ufo"},
-	{"name": "OLD SCHOOL", "goal": {"points": 26000, "life": 3.0}, "place": "LESSON 4", "look": "CLASSIC", "lands": ["CLASSIC", "BRIDGE", "WOODS"], "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "cast": "classic", "story": ["HE ESCAPED INTO 1984.", "AFTER THIS, REAL ROADS."]},
-	{"name": "CLIFF HANGER", "goal": {"time": 71.0}, "place": "CHAPMAN'S PEAK", "at": Vector2(18.4, -33.9), "look": "PEAK", "bends": [28.0, 1700.0, 10.0, 760.0], "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0},
-	{"name": "DEEP GREEN", "goal": {"points": 29000}, "place": "GARDEN ROUTE", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0, "who": "blaze"},
-	{"name": "WET ROAD", "goal": {"life": 4.0}, "place": "WILD COAST", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "oil": 0.92, "story": ["THEY SAID IT IS ALL IN THE CLOUD.", "NOW IT IS RAINING."]},
-	{"name": "TRUCK DAY", "goal": {"points": 31000, "time": 85.0}, "place": "TOFO BEACH", "at": Vector2(35.4, -23.9), "look": "COCO", "bends": [32.0, 4200.0, 0.0, 900.0], "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "heavy": 0.5},
-	{"name": "HOT HEADS", "goal": {"points": 35000}, "place": "DIANI BEACH", "at": Vector2(39.5, -4.5), "look": "WHITE", "bends": [22.0, 3300.0, 6.0, 1200.0], "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0, "hot": 0.8},
-	{"name": "BLACK ROCK", "goal": {"life": 3.0}, "place": "TADJOURA", "at": Vector2(43.0, 11.7), "look": "LAVA", "bends": [26.0, 1500.0, 9.0, 830.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0, "who": "blaze", "story": ["THE ROCK HERE WAS ON FIRE ONCE.", "SOMEONE STILL IS."]},
-	{"name": "RUSH HOUR", "goal": {"time": 106.0}, "place": "MARSA ALAM", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "cars": 1, "who": "ufo"},
-	{"name": "LAST COAST", "goal": {"points": 40000, "life": 3.0}, "place": "ALEXANDRIA", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "bends": [36.0, 5000.0, 0.0, 900.0], "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "cars": 1},
+	{"name": "SUNNY MILE", "goal": {"life": 4.0}, "place": "LESSON 1", "country": "INSIDE A COMPUTER", "look": "VECTOR", "bends": [10.0, 2600.0, 0.0, 900.0], "length": 3000.0, "heat": [0.0, 0.2], "boss": 2.0, "who": "grandpa", "story": ["JUSTICE RAGER JR CANNOT DRIVE.", "SO HE PLAYS A VIDEO GAME."]},
+	{"name": "PIXEL PIER", "goal": {"points": 20000}, "place": "LESSON 2", "country": "INSIDE A COMPUTER", "look": "PIXEL", "bends": [16.0, 2200.0, 0.0, 900.0], "length": 3600.0, "heat": [0.05, 0.3], "boss": 2.0, "who": "edisun"},
+	{"name": "NIGHT SWIM", "goal": {"time": 60.0}, "place": "LESSON 3", "country": "INSIDE A COMPUTER", "look": "SYNTH", "bends": [20.0, 1900.0, 6.0, 800.0], "length": 4200.0, "heat": [0.1, 0.45], "boss": 3.0, "who": "ufo"},
+	{"name": "OLD SCHOOL", "goal": {"points": 26000}, "place": "LESSON 4", "country": "THE YEAR 1984", "look": "CLASSIC", "lands": ["CLASSIC", "BRIDGE", "WOODS"], "bends": [24.0, 2800.0, 0.0, 900.0], "length": 4800.0, "heat": [0.2, 0.55], "boss": 3.0, "who": "car", "cast": "classic", "story": ["HE ESCAPED INTO 1984.", "AFTER THIS, REAL ROADS."]},
+	{"name": "CLIFF HANGER", "goal": {"time": 71.0}, "place": "CHAPMAN'S PEAK", "country": "SOUTH AFRICA", "at": Vector2(18.4, -33.9), "look": "PEAK", "bends": [28.0, 1700.0, 10.0, 760.0], "length": 5000.0, "heat": [0.25, 0.6], "boss": 3.0, "who": "blaze"},
+	{"name": "DEEP GREEN", "goal": {"points": 29000}, "place": "GARDEN ROUTE", "country": "SOUTH AFRICA", "at": Vector2(24.7, -34.2), "look": "FOREST", "bends": [30.0, 2500.0, 8.0, 1100.0], "length": 5500.0, "heat": [0.35, 0.7], "boss": 4.0, "who": "rivet"},
+	{"name": "WET ROAD", "goal": {"life": 4.0}, "place": "WILD COAST", "country": "SOUTH AFRICA", "at": Vector2(30.9, -30.6), "look": "WILD", "bends": [24.0, 2100.0, 12.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "who": "edisun", "oil": 0.92, "story": ["THEY SAID IT IS ALL IN THE CLOUD.", "NOW IT IS RAINING."]},
+	{"name": "TRUCK DAY", "goal": {"points": 31000}, "place": "TOFO BEACH", "country": "MOZAMBIQUE", "at": Vector2(35.4, -23.9), "look": "COCO", "bends": [32.0, 4200.0, 0.0, 900.0], "length": 6000.0, "heat": [0.45, 0.85], "boss": 4.0, "who": "grandpa", "heavy": 0.5},
+	{"name": "HOT HEADS", "goal": {"points": 35000}, "place": "DIANI BEACH", "country": "KENYA", "at": Vector2(39.5, -4.5), "look": "WHITE", "bends": [22.0, 3300.0, 6.0, 1200.0], "length": 6500.0, "heat": [0.5, 0.95], "boss": 5.0, "who": "bye", "hot": 0.8},
+	{"name": "BLACK ROCK", "goal": {"life": 3.0}, "place": "TADJOURA", "country": "DJIBOUTI", "at": Vector2(43.0, 11.7), "look": "LAVA", "bends": [26.0, 1500.0, 9.0, 830.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0, "who": "blaze", "story": ["THE ROCK HERE WAS ON FIRE ONCE.", "SOMEONE STILL IS."]},
+	{"name": "RUSH HOUR", "goal": {"time": 106.0}, "place": "MARSA ALAM", "country": "EGYPT", "at": Vector2(34.7, 25.3), "look": "REEF", "bends": [34.0, 3600.0, 4.0, 1300.0], "length": 7500.0, "heat": [0.7, 1.1], "boss": 5.0, "who": "ufo", "cars": 1},
+	{"name": "LAST COAST", "goal": {"points": 40000}, "place": "ALEXANDRIA", "country": "EGYPT", "at": Vector2(29.9, 31.7), "look": "CORNICHE", "bends": [36.0, 5000.0, 0.0, 900.0], "length": 8000.0, "heat": [0.8, 1.2], "boss": 6.0, "who": "edisun", "cars": 1},
 ]
 
 # Side trips off the coast road. "from" is the stop that opens one. In the save they come after all the stops, from place 12 on.
 # "herd": elephants cross. "guest": who always turns up, or nobody.
 const TRIPS := [
-	{"name": "RIVER GOD", "from": 6, "goal": {"points": 31500}, "place": "ZAMBEZI", "at": Vector2(26.4, -17.6), "look": "GORGE", "lands": ["GORGE", "KARIBA"], "bends": [30.0, 2300.0, 11.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "guest": "nyami"},
-	{"name": "ELEPHANT WALK", "from": 7, "goal": {"life": 4.0}, "place": "SOUTH LUANGWA", "at": Vector2(32.6, -13.0), "look": "SAVANNA", "bends": [32.0, 3100.0, 7.0, 1000.0], "length": 6000.0, "heat": [0.35, 0.75], "boss": 4.0, "herd": true},
-	{"name": "UNDER WATER", "from": 8, "goal": {"time": 92.0}, "place": "LAKE MWERU", "at": Vector2(26.3, -7.2), "look": "TUNNEL", "bends": [34.0, 3900.0, 5.0, 1250.0], "length": 6500.0, "heat": [0.5, 0.9], "boss": 5.0, "guest": ""},
-	{"name": "FLAT OUT", "from": 4, "goal": {"time": 78.0}, "place": "TABLE MOUNTAIN", "at": Vector2(17.6, -27.6), "look": "KAAP", "lands": ["KAAP", "TABLE"], "bends": [28.0, 1900.0, 9.0, 800.0], "length": 5500.0, "heat": [0.3, 0.65], "boss": 4.0},
-	{"name": "CITY LIGHTS", "from": 10, "goal": {"points": 37000}, "place": "TIMES SQUARE", "at": Vector2(-13.0, 40.8), "fly": true, "look": "AVENUE", "lands": ["AVENUE", "SQUARE"], "cabs": 1.0, "bends": [12.0, 3400.0, 4.0, 1100.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0},
+	{"name": "RIVER GOD", "from": 6, "goal": {"points": 31500}, "place": "ZAMBEZI", "country": "ZAMBIA", "at": Vector2(26.4, -17.6), "look": "GORGE", "lands": ["GORGE", "KARIBA"], "bends": [30.0, 2300.0, 11.0, 900.0], "length": 6000.0, "heat": [0.4, 0.8], "boss": 4.0, "who": "rivet", "guest": "nyami"},
+	{"name": "ELEPHANT WALK", "from": 7, "goal": {"life": 4.0}, "place": "SOUTH LUANGWA", "country": "ZAMBIA", "at": Vector2(32.6, -13.0), "look": "SAVANNA", "bends": [32.0, 3100.0, 7.0, 1000.0], "length": 6000.0, "heat": [0.35, 0.75], "boss": 4.0, "who": "bye", "herd": true},
+	{"name": "UNDER WATER", "from": 8, "goal": {"time": 92.0}, "place": "LAKE MWERU", "country": "ZAMBIA", "at": Vector2(26.3, -7.2), "look": "TUNNEL", "bends": [34.0, 3900.0, 5.0, 1250.0], "length": 6500.0, "heat": [0.5, 0.9], "boss": 5.0, "who": "ufo", "guest": ""},
+	{"name": "FLAT OUT", "from": 4, "goal": {"time": 78.0}, "place": "TABLE MOUNTAIN", "country": "SOUTH AFRICA", "at": Vector2(17.6, -27.6), "look": "KAAP", "lands": ["KAAP", "TABLE"], "bends": [28.0, 1900.0, 9.0, 800.0], "length": 5500.0, "heat": [0.3, 0.65], "boss": 4.0, "who": "grandpa"},
+	{"name": "CITY LIGHTS", "from": 10, "goal": {"points": 37000}, "place": "TIMES SQUARE", "country": "NEW YORK, USA", "at": Vector2(-13.0, 40.8), "fly": true, "look": "AVENUE", "lands": ["AVENUE", "SQUARE"], "cabs": 1.0, "bends": [12.0, 3400.0, 4.0, 1100.0], "length": 7000.0, "heat": [0.6, 1.0], "boss": 5.0, "who": "edisun"},
 ]
 
 static func road_count() -> int:
@@ -1013,15 +1019,11 @@ static func road_tag(i: int) -> String:
 	return "ABCDE"[clampi(i - LEVELS.size(), 0, TRIPS.size() - 1)] if is_trip(i) else str(i + 1)
 
 # The extra goal of a road, worth a medal. Set from 16 test races on each: about one driver in three makes it.
-static func goal_text(goal: Dictionary) -> String:
-	var parts: Array[String] = []
-	if goal.has("points"):
-		parts.append("%d POINTS" % int(goal["points"]))
-	if goal.has("time"):
-		parts.append("%d SECONDS" % int(goal["time"]))
+# One goal a road, one number. The picture beside it says of what.
+static func goal_number(goal: Dictionary) -> String:
 	if goal.has("life"):
-		parts.append("%d%% LIFE" % int(float(goal["life"]) * 20.0))
-	return "GOAL: " + " + ".join(parts)
+		return "%d%%" % int(float(goal["life"]) * 20.0)
+	return "%d" % int(goal.get("time", goal.get("points", 0)))
 
 static func goal_met(goal: Dictionary, points: int, time: float, life: float) -> bool:
 	return not goal.is_empty() and points >= int(goal.get("points", 0)) and time <= float(goal.get("time", INF)) and life >= float(goal.get("life", 0.0)) - 0.001

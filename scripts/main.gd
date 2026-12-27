@@ -23,6 +23,8 @@ const Sprint := preload("res://scripts/sprint.gd")
 const Folk := preload("res://scripts/folk.gd")
 const Signs := preload("res://scripts/signs.gd")
 const Herd := preload("res://scripts/herd.gd")
+const Surprise := preload("res://scripts/surprise.gd")
+const Villains := preload("res://scripts/villains.gd")
 const Gift := preload("res://scripts/gift.gd")
 const Eras := preload("res://scripts/eras.gd")
 const Scenery := preload("res://scripts/scenery.gd")
@@ -39,13 +41,15 @@ const SPAWN_TOP_Y := -680.0
 const LONG_VIEW_DURATION := 11.0
 const MAX_HEARTS := 5.0
 const FLAT_TIRE_DURATION := 4.4
-const BOSS_INTRO_DURATION := 2.35
+const BOSS_INTRO_DURATION := 3.6
 const BEAM_HALF := 24.0
 const PACE := 0.8 # how fast the road goes by. Steering is not touched, so lower is easier.
 const PX_SPEED := 2.45 * PACE # screen pixels a second for each point of speed
 const M_SPEED := 0.24 * PACE # metres a second for each point of speed
 const DIAL := 0.6 # what the speedometer makes of it: about 200 km/h flat out, 260 with nitro
-const STORY_TIME := 6.0
+const STORY_TIME := 8.0
+const PLACE_TIME := 2.8 # the name of the place comes first
+const MENU_PACE := 230.0 # pixels a second
 const COUNTDOWN_DURATION := 1.5 # after coming back from pause
 const RESULT_LOCK := 0.6 # ignore frantic taps when the result card appears
 const MAX_STEP := 1.0 / 30.0 # physics never takes a bigger step than this
@@ -71,6 +75,8 @@ var guests # rare visitors, see guests.gd
 var signs # billboards, see signs.gd
 var folk # people beside and on the road, see folk.gd
 var herd # elephants, see herd.gd
+var villains # the rival gang, see villains.gd
+var surprise # one big moment a road, see surprise.gd
 var gift: Gift
 var eras # time travel, see eras.gd
 var sprint # a rival who wants to race, see sprint.gd
@@ -101,6 +107,8 @@ var speed := 0.0
 var energy := 100.0
 var boost := 50.0
 var boosting := false
+var rage := 0.0 # 0 to 100, filled by close calls, drafting and takedowns
+var rage_time := 0.0 # seconds of rage left
 var hearts := MAX_HEARTS
 var repair_spawned := false
 var fail_reason := ""
@@ -236,6 +244,8 @@ func _ready() -> void:
 	folk = Folk.new(self)
 	signs = Signs.new(self)
 	herd = Herd.new(self)
+	surprise = Surprise.new(self)
+	villains = Villains.new(self)
 	eras = Eras.new(self)
 	scenery = Scenery.new(self)
 	gift = Gift.new(self)
@@ -375,7 +385,9 @@ var bend_turn := 0.0
 
 # How far the road is to the side at this height. It travels with the road, and is straight in the menu, at the start and at the finish.
 func bend_at(y: float) -> float:
-	if state == State.TITLE or state == State.LOBBY or state == State.MAP:
+	if state == State.TITLE or state == State.LOBBY: # a calm drive behind the menu
+		return 15.0 * sin((y - coast_phase) * TAU / 1900.0)
+	if state == State.MAP:
 		return 0.0
 	var from := stage_len - GameData.LEG if duel.knockout else 0.0
 	var ease_in := smoothstep(0.0, 260.0, distance - from) * smoothstep(0.0, 260.0, stage_len - distance)
@@ -505,6 +517,9 @@ func _next_leg() -> void:
 	sprint.plan_ahead()
 	folk.plan_ahead()
 	signs.plan_ahead()
+	surprise.plan_ahead()
+	if not bool(boss.get("active", false)):
+		villains.who = ""
 	eras.plan_ahead()
 	_enter_road()
 
@@ -524,7 +539,7 @@ func _enter_road() -> void:
 	flash = 1.0
 	_seed_roadside()
 	takedown_banner_text = str(_road()["place"])
-	takedown_banner_sub = "ROAD %d" % (leg + 1)
+	takedown_banner_sub = str(_road()["country"])
 	takedown_banner_timer = 2.4
 	sfx.play_win()
 
@@ -562,6 +577,8 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	energy = 100.0
 	boost = 50.0
 	boosting = false
+	rage = 0.0
+	rage_time = 0.0
 	hearts = MAX_HEARTS
 	repair_spawned = false
 	fail_reason = ""
@@ -623,6 +640,8 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	sprint.start()
 	folk.start()
 	herd.start()
+	surprise.start()
+	villains.start()
 	eras.start()
 	signs.start()
 	drag_throttle = 0.55
@@ -651,8 +670,10 @@ func _try_activate_boost() -> void:
 func _take_damage(amount: float, tag := "") -> void:
 	if state != State.PLAYING:
 		return
-	if invuln_timer > 0.0 or (amount < 0.45 and scrape_timer > 0.0):
+	if rage_time > 0.0 or invuln_timer > 0.0 or (amount < 0.45 and scrape_timer > 0.0):
 		return
+	if amount >= 0.45:
+		rage = 0.0
 	hearts = maxf(0.0, hearts - amount)
 	if amount >= 0.45:
 		crashes += 1
@@ -675,10 +696,42 @@ func _take_damage(amount: float, tag := "") -> void:
 		hearts = 0.0
 		_begin_dying(true, "WRECKED")
 
+# Close calls, drafting and takedowns fill it, a real hit empties it. Full means a few seconds in which nothing stops you.
+# Solo only: two players keep the same rules as before.
+const RAGE_TIME := 6.0
+
+func fill_rage(amount: float) -> void:
+	if duel.versus or rage_time > 0.0 or state != State.PLAYING:
+		return
+	rage = minf(100.0, rage + amount)
+	if rage < 100.0:
+		return
+	rage_time = RAGE_TIME
+	takedown_banner_text = "RAGE!"
+	takedown_banner_sub = str(GameData.RAGE_LINES[fx_rng.randi_range(0, GameData.RAGE_LINES.size() - 1)])
+	takedown_banner_timer = 1.6
+	shake = maxf(shake, 9.0)
+	sfx.play_boost(_is_ev())
+	sfx.play_takedown()
+	Input.vibrate_handheld(120)
+
+func ramming() -> bool:
+	return boosting or rage_time > 0.0
+
+func _step_rage(delta: float) -> void:
+	if rage_time > 0.0:
+		rage_time = maxf(0.0, rage_time - delta)
+		rage = 100.0 * rage_time / RAGE_TIME
+		flat_tire_timer = 0.0
+	elif slipstream_active:
+		fill_rage(9.0 * delta)
+
 func _begin_dying(is_wreck: bool, reason: String) -> void:
 	if state == State.DYING:
 		return
 	state = State.DYING
+	if bool(boss.get("active", false)):
+		villains.won(str(boss.get("who", "car")))
 	sfx.set_music(SoundFX.MusicMode.NONE)
 	fail_reason = reason
 	dying_is_wreck = is_wreck
@@ -772,6 +825,7 @@ func _go_home() -> void:
 	signs.signs.clear()
 	signs.plane = {}
 	herd.herd.clear()
+	surprise.clear()
 	eras.clear()
 	endless = false
 	_show_title_look()
@@ -1001,7 +1055,7 @@ func _tick(delta: float) -> void:
 
 # ─── STAYING ALIVE ────────────────────────────────────────────────────────────
 
-const NUMBERS := {"player_x": 270.0, "player_y": 720.0, "player_vx": 0.0, "player_tilt": 0.0, "speed": 125.0, "energy": 60.0, "boost": 50.0,
+const NUMBERS := {"player_x": 270.0, "player_y": 720.0, "player_vx": 0.0, "player_tilt": 0.0, "speed": 125.0, "energy": 60.0, "boost": 50.0, "rage": 0.0, "rage_time": 0.0,
 	"hearts": 3.0, "distance": 0.0, "world_zoom": 1.0, "shake": 0.0, "hitstop_timer": 0.0, "slowmo_timer": 0.0, "finish_roll": 0.0, "roll_dist": 0.0,
 	"dying_timer": 0.0, "dying_spin": 0.0, "dying_spin_vel": 0.0, "boss_intro_timer": 0.0, "countdown_timer": 0.0, "invuln_timer": 0.0, "scrape_timer": 0.0,
 	"flat_tire_timer": 0.0, "oil_slip_timer": 0.0, "scroll_offset": 0.0, "coast_phase": 0.0, "wave_time": 0.0, "run_time": 0.0, "result_time": 0.0,
@@ -1032,7 +1086,7 @@ func _check_health(delta: float) -> void:
 	if errors > _errors_seen or not _tick_done:
 		_errors_seen = errors
 		why = "an error"
-	elif not is_finite(player_x + player_y + player_vx + player_tilt + speed + energy + boost + hearts + distance + world_zoom + hitstop_timer + slowmo_timer + run_time + stage_len):
+	elif not is_finite(player_x + player_y + player_vx + player_tilt + speed + energy + boost + rage + rage_time + hearts + distance + world_zoom + hitstop_timer + slowmo_timer + run_time + stage_len):
 		why = "a broken number"
 	elif _state_age > 15.0 and (state == State.DYING or state == State.BOSS_INTRO or state == State.COUNTDOWN or (state == State.WIN and finish_roll > 0.0)):
 		why = "a stuck screen"
@@ -1061,6 +1115,7 @@ func _repair() -> void:
 	if stage_len < 500.0:
 		stage_len = GameData.STAGE_COAST_DISTANCE
 	save.mend()
+	villains.mend()
 	tap_buttons.clear()
 	_release_pointer()
 	if _state_age > 15.0:
@@ -1119,9 +1174,9 @@ func _step(delta: float) -> void:
 		world_zoom = lerpf(world_zoom, 1.0, minf(1.0, 4.0 * delta))
 		sfx.set_engine(false, 0.0, _is_ev(), false, false)
 		sfx.set_music(SoundFX.MusicMode.SCENIC if sound_panel else SoundFX.MusicMode.NONE)
-		scroll_offset = fmod(scroll_offset + 135.0 * delta, 96.0)
-		coast_phase += 135.0 * delta
-		_scroll_roadside(135.0 * delta)
+		scroll_offset = fmod(scroll_offset + MENU_PACE * delta, 96.0)
+		coast_phase += MENU_PACE * delta
+		_scroll_roadside(MENU_PACE * delta)
 		return
 
 	# Prominent Center-Screen Boss Announcement PAUSES gameplay & plays Boss Fanfare!
@@ -1191,6 +1246,7 @@ func _step(delta: float) -> void:
 		takedown_streak_timer -= delta
 		if takedown_streak_timer <= 0.0:
 			takedown_streak = 0
+	_step_rage(delta)
 	if combo_timer > 0.0:
 		combo_timer -= delta
 		if combo_timer <= 0.0:
@@ -1239,6 +1295,9 @@ func _step(delta: float) -> void:
 		if boost <= 0.0:
 			boost = 0.0
 			boosting = false
+
+	if rage_time > 0.0 and not boosting:
+		speed_cap += 45.0
 
 	if throttle > 0.0:
 		speed += accel * throttle * (1.8 if boosting else 1.0) * delta
@@ -1289,7 +1348,7 @@ func _step(delta: float) -> void:
 	var px_per_sec := speed * PX_SPEED
 	var step_dist := speed * M_SPEED * delta
 	distance += step_dist
-	score += int(round(step_dist * 3.8))
+	score += int(round(step_dist * 3.8 * (2.0 if rage_time > 0.0 else 1.0)))
 	scroll_offset = fmod(scroll_offset + px_per_sec * delta, 96.0)
 	coast_phase += px_per_sec * delta
 	_scroll_roadside(px_per_sec * delta)
@@ -1325,6 +1384,8 @@ func _step(delta: float) -> void:
 	folk.step(delta, px_per_sec * delta)
 	signs.step(delta, px_per_sec * delta)
 	herd.step(delta, px_per_sec * delta)
+	surprise.step(delta, px_per_sec * delta)
+	villains.step(delta, px_per_sec * delta)
 	eras.step(delta, px_per_sec * delta)
 	if duel.versus:
 		duel.step(delta)
@@ -1454,6 +1515,7 @@ func _process_dying(delta: float) -> void:
 	folk.coast(dt, px_per_sec * dt)
 	signs.coast(dt, px_per_sec * dt)
 	herd.coast(dt, px_per_sec * dt)
+	surprise.coast(dt, px_per_sec * dt)
 	_update_fx(delta, px_per_sec)
 
 	if duel.versus:
@@ -1528,6 +1590,7 @@ func _roll_over_line(delta: float) -> void:
 	folk.coast(delta, px * delta)
 	signs.coast(delta, px * delta)
 	herd.coast(delta, px * delta)
+	surprise.coast(delta, px * delta)
 	if fx_rng.randf() < 0.5:
 		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
 		_emit_sparks(fx_rng.randf_range(ROAD_LEFT, ROAD_RIGHT), player_y - fx_rng.randf_range(60.0, 330.0), 4, cols[fx_rng.randi_range(0, 3)])
@@ -1569,6 +1632,7 @@ func _update_spawners(delta: float) -> void:
 	if progress >= boss_at and not boss_intro_done:
 		boss_intro_done = true
 		boss_intro_timer = BOSS_INTRO_DURATION
+		villains.announce()
 		state = State.BOSS_INTRO
 		sfx.set_music(SoundFX.MusicMode.BOSS_INTRO)
 		Input.vibrate_handheld(110)
@@ -1763,15 +1827,15 @@ func _drive_service(tc: Dictionary, delta: float) -> void:
 	tc["target_x"] = _lane_center(best)
 
 func _boss_who() -> String:
-	var who := str(level_rules.get("who", "car"))
+	var who: String = villains.who if villains.who != "" else str(level_rules.get("who", "car"))
 	return who if GameData.BOSSES.has(who) else "car"
 
 func _spawn_stage_boss() -> void:
 	boss_spawned = true
 	var wb := _world_bounds()
-	var boss_hp := float(level_rules.get("boss", 5.0))
-	var boss_is_ev := not _is_ev()
 	var who := _boss_who()
+	var boss_hp: float = float(level_rules.get("boss", 5.0)) + villains.extra_life(who)
+	var boss_is_ev: bool = GameData.BOSSES[who].get("ev", not _is_ev())
 	var from_behind := level % 2 == 0
 	var start_y := (wb.end.y + 85.0) if from_behind else (wb.position.y - 75.0)
 	var start_lane_x := _lane_center(0 if player_x > ROAD_LEFT + ROAD_W * 0.5 else 3)
@@ -1786,6 +1850,7 @@ func _spawn_stage_boss() -> void:
 		"y": start_y,
 		"vx": 0.0,
 		"who": who,
+		"ready": villains.ready(who),
 		"w": GameData.BOSSES[who]["w"],
 		"h": GameData.BOSSES[who]["h"],
 		"attack_cd": 1.9,
@@ -1853,6 +1918,8 @@ func _update_boss(delta: float) -> void:
 		boss["spin"] = lerpf(float(boss["spin"]), 0.0, minf(1.0, 7.0 * delta))
 	elif str(boss.get("who", "car")) == "ufo" and _fly_ufo(delta, anger):
 		pass
+	elif villains.trick(delta, anger):
+		pass
 	else:
 		if str(boss.get("who", "car")) == "blaze":
 			_leave_flames(delta)
@@ -1872,11 +1939,13 @@ func _update_boss(delta: float) -> void:
 		elif float(boss["telegraph"]) > 0.0:
 			boss["telegraph"] = float(boss["telegraph"]) - delta
 			if float(boss["telegraph"]) <= 0.0:
-				boss["lunge_timer"] = 0.36
+				boss["lunge_timer"] = villains.lunge_time(str(boss.get("who", "car")))
 				boss["vx"] = float(boss["lunge_dir"]) * lerpf(430.0, 560.0, anger)
 				sfx.play_shunt()
 		else:
-			var stalk_x := clampf(player_x + (56.0 if float(boss["x"]) >= player_x else -56.0) + dodge_x, ROAD_LEFT + 34.0, ROAD_RIGHT - 34.0)
+			var beside := maxf(56.0, (PLAYER_W + float(boss["w"])) * 0.46 + 13.0)
+			var edge := float(boss["w"]) * 0.5 + 10.0
+			var stalk_x := clampf(player_x + (beside if float(boss["x"]) >= player_x else -beside) + dodge_x, ROAD_LEFT + edge, ROAD_RIGHT - edge)
 			var dx_stalk := stalk_x - float(boss["x"])
 			boss["vx"] = clampf(dx_stalk * (2.6 + anger * 1.6), -260.0, 260.0)
 			boss["x"] = float(boss["x"]) + float(boss["vx"]) * delta
@@ -1896,8 +1965,8 @@ func _update_boss(delta: float) -> void:
 			var over := float(boss["stun_timer"]) > 0.05 and absf(throw_vx) > 200.0 and float(boss["hp"]) <= 2.0
 			boss["lunge_timer"] = 0.0
 			boss["vx"] = -throw_vx * 0.35
-			_damage_boss(2.0 if over else 1.0)
-			if over:
+			_damage_boss(2.0 if over else 1.0, Villains.WALL)
+			if over and not bool(boss.get("active", false)):
 				_boss_over_kerb(signf(throw_vx))
 		else:
 			boss["vx"] = 0.0
@@ -1915,13 +1984,13 @@ func _update_boss(delta: float) -> void:
 		boss["hit_cd"] = 0.45
 		var push_dir := 1.0 if float(boss["x"]) >= player_x else -1.0
 		var player_whip := absf(player_vx) > 155.0 and dx > hw * 0.38
-		if boosting:
+		if ramming():
 			boss["vx"] = push_dir * 540.0
 			boss["stun_timer"] = 0.85
 			boss["lunge_timer"] = 0.0
 			boss["telegraph"] = 0.0
 			player_vx = -push_dir * 120.0
-			_damage_boss(1.5)
+			_damage_boss(1.5, Villains.NITRO)
 		elif player_whip and float(boss["lunge_timer"]) <= 0.0:
 			boss["vx"] = push_dir * 460.0
 			boss["stun_timer"] = 0.75
@@ -1931,7 +2000,7 @@ func _update_boss(delta: float) -> void:
 			shake = maxf(shake, 7.0)
 			_emit_sparks((player_x + float(boss["x"])) * 0.5, player_y, 12, Color("#fde047"))
 			sfx.play_shunt()
-			_damage_boss(0.5)
+			_damage_boss(0.5, Villains.RAM)
 		else:
 			player_vx = -push_dir * 260.0
 			boss["vx"] = push_dir * 140.0
@@ -1966,7 +2035,7 @@ func _boss_into_cars() -> void:
 			boss["lunge_timer"] = 0.0
 			boss["stun_timer"] = 0.6
 			_damage_traffic(tc, 9, "PILE-UP!")
-			_damage_boss(1.0)
+			_damage_boss(1.0, Villains.WALL)
 			return
 
 # Flames where the biker has been: harmless beside you, not in front of you.
@@ -2021,7 +2090,7 @@ func _fly_ufo(delta: float, anger: float) -> bool:
 
 # A boss loses its first wheel at half its life and the second near the end.
 func _boss_wheels_gone() -> int:
-	if str(boss.get("who", "car")) != "car":
+	if str(boss.get("who", "car")) in ["blaze", "ufo"]:
 		return 0
 	var left := float(boss["hp"]) / maxf(1.0, float(boss["max_hp"]))
 	return 2 if left <= 0.26 else (1 if left <= 0.5 else 0)
@@ -2029,9 +2098,12 @@ func _boss_wheels_gone() -> int:
 func _boss_wheel(i: int) -> Vector2:
 	return Vector2(float(boss.get("w", 40.0)) * (-0.5 if i == 0 else 0.5), float(boss.get("h", 74.0)) * 0.5 - 14.0)
 
-func _damage_boss(dmg: float) -> void:
+func _damage_boss(dmg: float, how := 0) -> void:
 	if not bool(boss.get("active", false)):
 		return
+	if how != 0 and how == int(boss.get("ready", 0)): # it learnt from last time
+		dmg *= 0.6
+		_add_popup(float(boss["x"]), float(boss["y"]) - 58.0, "PREPARED!", MIST, false)
 	boss["hp"] = maxf(0.0, float(boss["hp"]) - dmg)
 	var gone := _boss_wheels_gone()
 	while int(boss.get("wheels_gone", 0)) < gone:
@@ -2055,15 +2127,18 @@ func _damage_boss(dmg: float) -> void:
 		slowmo_timer = SLOWMO_TIME
 		sfx.set_music(SoundFX.MusicMode.SCENIC)
 		takedowns += 1
+		fill_rage(22.0)
 		score += 1500
 		boost = 100.0
 		energy = minf(100.0, energy + 20.0)
 		_emit_sparks(float(boss["x"]), float(boss["y"]), 34, Color("#f97316"))
 		_emit_smoke(float(boss["x"]), float(boss["y"]), 8, 18.0)
 		_leave_boss_wreck()
-		takedown_banner_text = str(GameData.BOSSES[_boss_who()]["name"]) + " KO!"
-		takedown_banner_sub = "+1500"
-		takedown_banner_timer = 1.6
+		var loser := str(boss.get("who", "car"))
+		villains.fell(loser, how)
+		takedown_banner_text = str(GameData.BOSSES[loser]["name"]) + " KO!"
+		takedown_banner_sub = villains.moral()
+		takedown_banner_timer = 2.6
 
 func _boss_shape(ev: bool) -> String:
 	var who := str(boss.get("who", "car"))
@@ -2129,7 +2204,7 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 			var push_sign := 1 if float(tc["x"]) >= player_x else -1
 			var push_dir := float(push_sign)
 			var hit_from_behind := float(tc["y"]) > player_y + 14.0 and float(tc["spd"]) > speed + 10.0
-			var bad_nose_angle := dx <= hw * 0.42 and float(tc["y"]) < player_y - 8.0 and not boosting
+			var bad_nose_angle := dx <= hw * 0.42 and float(tc["y"]) < player_y - 8.0 and not ramming()
 			var hard_whip := absf(player_vx) >= 155.0
 
 			tc["knocked"] = 1.3 # until then, whatever it runs into hurts it too
@@ -2143,19 +2218,19 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 				tc["chase_timer"] = 9.0
 				sfx.play_horn()
 
-			if hit_from_behind and not boosting:
+			if hit_from_behind and not ramming():
 				speed += 42.0
 				tc["spd"] = maxf(90.0, speed - 45.0)
 				tc["brake_flash"] = 0.6
 				tc["target_x"] = _lane_center(_nearest_lane(float(tc["x"])) + push_sign)
 				_take_damage(1.0)
-			elif boosting:
+			elif ramming():
 				tc["fsd"] = false
 				tc["vx"] = push_dir * 580.0
 				tc["spin_vel"] = push_dir * 11.0
 				tc["shunted_timer"] = 1.4
 				player_vx = -push_dir * 95.0
-				_damage_traffic(tc, 2, "BOOST KO")
+				_damage_traffic(tc, 2, "BOOST KO" if boosting else "RAGE KO")
 			elif GameData.spared(tc) or (bool(tc["fsd"]) and not hard_whip):
 				player_vx = -push_dir * 260.0
 				tc["vx"] = push_dir * 85.0
@@ -2213,6 +2288,7 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 			near_misses += 1
 			combo += 1
 			combo_timer = 3.5
+			fill_rage(12.0 + minf(12.0, float(combo) * 2.0))
 			var bonus := 60 + combo * 15
 			score += bonus
 			boost = minf(100.0, boost + 18.0)
@@ -2250,9 +2326,8 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 				_scatter_debris(hz)
 				_take_damage(0.2)
 				continue
-			else:
-				hazards.remove_at(i)
-				if flat_tire_timer <= 0.0:
+			else: # a hole stays a hole, but counts once
+				if flat_tire_timer <= 0.0 and not bool(hz.get("hit", false)):
 					pothole_hits += 1
 					shake = maxf(shake, 4.5)
 					_emit_sparks(player_x + 14.0, player_y + 20.0, 6, Color("#a8a29e"))
@@ -2266,7 +2341,7 @@ func _update_entities(delta: float, px_per_sec: float) -> void:
 						speed = maxf(92.0, speed - 16.0)
 						sfx.play_pothole()
 						Input.vibrate_handheld(30)
-				continue
+				hz["hit"] = true
 		if float(hz["y"]) > wb.end.y + 140.0:
 			hazards.remove_at(i)
 
@@ -2441,9 +2516,9 @@ func _knock_into_things(tc: Dictionary) -> void:
 		if str(hz.get("kind", "oil")) in ["oil", "fire"] or absf(float(hz["x"]) - at.x) > float(tc["w"]) * 0.5 + 8.0 or absf(float(hz["y"]) - at.y) > float(tc["h"]) * 0.5 + 6.0:
 			continue
 		var hole := str(hz["kind"]) == "pothole"
-		hazards.remove_at(i)
 		tc["knocked"] = 0.0
 		if not hole:
+			hazards.remove_at(i)
 			_scatter_debris(hz)
 		_shed_parts(at.x, at.y, tc["color"], 1)
 		_damage_traffic(tc, 1, "POTHOLE KO" if hole else "SCRAP KO")
@@ -2661,6 +2736,7 @@ func _trigger_takedown(tc: Dictionary, reason: String) -> void:
 		return
 	tc["wrecked"] = true
 	takedowns += 1
+	fill_rage(22.0)
 	takedown_streak += 1
 	takedown_streak_timer = 6.0
 	var is_heavy := bool(tc.get("heavy", false))
@@ -2810,6 +2886,8 @@ func _draw() -> void:
 	_off_bend()
 	folk.draw()
 	herd.draw()
+	surprise.draw_ground()
+	villains.draw_ground()
 	_off_bend()
 	_draw_pickups()
 	_off_bend()
@@ -2826,6 +2904,7 @@ func _draw() -> void:
 		_off_bend()
 		robots.draw_air()
 		guests.draw_air()
+		surprise.draw_air()
 		duel.draw_missiles()
 		_off_bend()
 	scenery.draw_over(pal, _world_bounds())
@@ -2888,8 +2967,9 @@ func _draw_environment(pal: Dictionary) -> void:
 	draw_rect(Rect2(x_left, y_top, ROAD_LEFT + 60.0 - x_left, span_h), pal["sand"])
 	var dune_step := 44.0
 	var dune_poly := PackedVector2Array([Vector2(x_left, y_top)])
-	for yi in range(int(y_top / dune_step) - 1, int(y_bot / dune_step) + 2):
-		var wy := float(yi) * dune_step
+	var dune_from := y_top - dune_step + fposmod(coast_phase - y_top, dune_step) # the corners travel with the road
+	for yi in int(span_h / dune_step) + 4:
+		var wy := dune_from + float(yi) * dune_step
 		var dx := ROAD_LEFT - 46.0 + sin((wy - coast_phase) * 0.0075) * 18.0
 		dune_poly.append(Vector2(dx + bend_at(wy), wy))
 	dune_poly.append(Vector2(x_left, y_bot))
@@ -2899,7 +2979,8 @@ func _draw_environment(pal: Dictionary) -> void:
 
 	draw_rect(Rect2(ROAD_RIGHT - 60.0, y_top, x_right - ROAD_RIGHT + 60.0, span_h), pal["ocean_deep"])
 	var shore_step := 34.0
-	var n_steps := int(span_h / shore_step) + 3
+	var n_steps := int(span_h / shore_step) + 4
+	var shore_from := y_top - shore_step + fposmod(coast_phase - y_top, shore_step)
 
 	var azure_poly := PackedVector2Array([Vector2(ROAD_RIGHT - 100.0, y_top)])
 	var mid_poly := PackedVector2Array([Vector2(ROAD_RIGHT - 100.0, y_top)])
@@ -2911,7 +2992,7 @@ func _draw_environment(pal: Dictionary) -> void:
 	var rough := float(pal.get("rough", 1.0)) # each level has its own sea
 
 	for s_i in n_steps:
-		var wy := y_top + float(s_i) * shore_step
+		var wy := shore_from + float(s_i) * shore_step
 		var world_y := wy - coast_phase
 		var cove := sin(world_y * 0.0065) * 13.0 + cos(world_y * 0.015) * 5.0
 		# waves belong to the water, so they pass by with the coast, and the whole edge washes in and out
@@ -2931,7 +3012,7 @@ func _draw_environment(pal: Dictionary) -> void:
 		foam_inner.append(Vector2(wet_x + 2.0 + swell * 0.5, wy))
 		foam_outer.append(Vector2(sh_x - 2.0 + swell * 0.4, wy))
 
-	var last_y := y_top + float(n_steps - 1) * shore_step
+	var last_y := shore_from + float(n_steps - 1) * shore_step
 	azure_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
 	mid_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
 	shallow_poly.append(Vector2(ROAD_RIGHT - 100.0, last_y))
@@ -2962,7 +3043,7 @@ func _draw_environment(pal: Dictionary) -> void:
 
 	var glint_span := int(maxf(120.0, x_right - ROAD_RIGHT - 90.0))
 	for s_i in 16 + int(_ox() / 12.0):
-		var sy := fmod(float(s_i) * 149.0 + coast_phase * 0.94, span_h) + y_top
+		var sy := fmod(float(s_i) * 149.0 + coast_phase, span_h) + y_top
 		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span) + sin(wave_time * 1.3 + float(s_i)) * 7.0 + bend_at(sy)
 		var sw := 9.0 + float((s_i * 11) % 14)
 		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
@@ -3065,7 +3146,7 @@ func _draw_gate(y: float) -> void:
 # One small sailboat now and then. Decoration only, placed from the scroll position.
 func _draw_boats(pal: Dictionary, y_top: float, span_h: float) -> void:
 	var gap := 2600.0
-	var y := fmod(coast_phase * 0.93 + 1500.0, gap) + y_top - 60.0
+	var y := fmod(coast_phase * 0.97 + 1500.0, gap) + y_top - 60.0
 	if y > y_top + span_h + 60.0:
 		return
 	var x := ROAD_RIGHT + 71.0 + _ox() * 0.45 + sin(wave_time * 0.5) * 2.0 + bend_at(y)
@@ -3452,6 +3533,10 @@ func _draw_boss() -> void:
 	var body := Color("#111827")
 	var acc := Color("#22d3ee") if b_ev else Color("#f59e0b")
 	_draw_car_shape(bx, by, bw, bh, body, acc, float(boss["spin"]), true, b_ev, _boss_shape(b_ev), false, true, float(boss["stun_timer"]) > 0.0, true)
+	if int(boss.get("ready", 0)) > 0:
+		_set_world_transform(Vector2(bx, by), float(boss["spin"]))
+		villains.armour(bw * 0.5, bh * 0.5, int(boss["ready"]))
+		_set_world_transform()
 
 	for i in int(boss.get("wheels_gone", 0)): # an empty arch
 		var arch := _boss_wheel(i)
@@ -3531,18 +3616,13 @@ func _draw_car_shape(cx: float, cy: float, cw: float, ch: float, body: Color, ac
 		_set_world_transform(Vector2(cx, cy), rot)
 	var hw := cw * 0.5
 	var hh := ch * 0.5
-	if shape in ["moto", "blaze", "ufo"]:
+	if shape in ["moto", "ufo"] or Villains.PAINTED.has(shape):
 		if shape == "ufo":
 			_draw_ufo(hw, lights_on)
+		elif Villains.PAINTED.has(shape):
+			villains.paint(shape, hw, hh, lights_on)
 		else:
 			_draw_moto(hw, hh, body, accent, lights_on, brake_on)
-			if shape == "blaze" and lights_on:
-				_draw_flames(Vector2(0.0, -hh + 13.0), 8.0, 0.0)
-				_draw_flames(Vector2(0.0, hh + 4.0), 11.0, 2.0)
-				draw_circle(Vector2(0.0, -5.0), 5.5, CREAM) # a bare skull in the fire
-				draw_rect(Rect2(-3.5, -8.0, 2.5, 3.0), INK)
-				draw_rect(Rect2(1.0, -8.0, 2.5, 3.0), INK)
-				_draw_flames(Vector2(0.0, 7.0), 8.0, 4.0)
 		if in_screen_space:
 			_set_ui_transform()
 		else:
@@ -3823,42 +3903,83 @@ func _draw_telegraphs() -> void:
 func _draw_boss_intro_modal() -> void:
 	var cy := _vp().y * 0.48
 	draw_rect(_full_rect(), Color(INK, 0.5))
-	var card := Rect2(38.0, cy - 112.0, W - 76.0, 224.0)
+	var card := Rect2(30.0, cy - 160.0, W - 60.0, 320.0)
 	var pulse := 0.72 + 0.28 * absf(sin(wave_time * 12.0))
 	_pixel_box(card, INK, CORAL.lerp(SUN, pulse))
-	var boss_is_ev := not _is_ev()
 	var who := _boss_who()
-	var size := Vector2(float(GameData.BOSSES[who]["w"]), float(GameData.BOSSES[who]["h"])) * (1.0 if who == "blaze" else 1.25)
+	var boss_is_ev := not _is_ev()
+	var size := Vector2(float(GameData.BOSSES[who]["w"]), float(GameData.BOSSES[who]["h"]))
 	var normal := car_scale
-	car_scale *= 1.7 if who == "blaze" else 1.0
-	_draw_car_shape(130.0, cy + 2.0, size.x, size.y, Color("#111827"), Color("#22d3ee") if boss_is_ev else Color("#f59e0b"), -0.14, true, boss_is_ev, who if who != "car" else ("cyber" if boss_is_ev else "muscle"), true, true, false, true)
+	car_scale *= minf(1.75, 156.0 / size.y)
+	_draw_car_shape(116.0, cy - 50.0, size.x, size.y, Color("#111827"), Color("#22d3ee") if boss_is_ev else Color("#f59e0b"), -0.14, true, boss_is_ev, who if who != "car" else ("cyber" if boss_is_ev else "muscle"), true, true, false, true)
+	if villains.ready(who) > 0:
+		draw_set_transform(Vector2(116.0 + _ox(), cy - 50.0), -0.14, Vector2.ONE * car_scale)
+		villains.armour(size.x * 0.5, size.y * 0.5, villains.ready(who))
+		_set_ui_transform()
 	car_scale = normal
-	var called := str(GameData.BOSSES[who]["name"])
-	_say(Vector2(198.0, cy - 40.0), "WARNING", HORIZONTAL_ALIGNMENT_CENTER, 286.0, 22, Color(SUN, pulse))
-	_say(Vector2(198.0, cy + 26.0), called, HORIZONTAL_ALIGNMENT_CENTER, 286.0, 64 if called.length() < 5 else 50, CREAM)
-	# How hard this boss is: a word and five rising bars
-	var hard := GameData.boss_grade(float(level_rules.get("boss", 5.0)))
+	_say(Vector2(190.0, cy - 104.0), "LOOK WHO IS BACK" if villains.beaten(who) > 0 else "WARNING", HORIZONTAL_ALIGNMENT_CENTER, 300.0, 22, Color(SUN, pulse))
+	var words := str(GameData.BOSSES[who]["name"]).split(" ")
+	for i in words.size():
+		_say(Vector2(190.0, cy - 40.0 + (float(i) - float(words.size() - 1) * 0.5) * 42.0), words[i], HORIZONTAL_ALIGNMENT_CENTER, 300.0, 50 if words.size() == 1 else 36, CREAM)
+	# How hard this boss is: five rising bars
+	var hard := GameData.boss_grade(float(level_rules.get("boss", 5.0)) + villains.extra_life(who))
 	var heat_col := SUN.lerp(CORAL, float(hard - 1) / 4.0)
-	_say(Vector2(198.0, cy + 58.0), GameData.BOSS_GRADES[hard - 1], HORIZONTAL_ALIGNMENT_CENTER, 286.0, 25, heat_col)
 	for i in 5:
 		var tall := 10.0 + float(i) * 4.0
-		draw_rect(Rect2(287.0 + float(i) * 22.0, cy + 96.0 - tall, 18.0, tall), heat_col if i < hard else INK_SOFT)
+		draw_rect(Rect2(287.0 + float(i) * 22.0, cy + 34.0 - tall, 18.0, tall), heat_col if i < hard else INK_SOFT)
+	# What they say, and what Jr says back
+	var t := BOSS_INTRO_DURATION - boss_intro_timer
+	draw_rect(Rect2(50.0, cy + 54.0, W - 100.0, 3.0), INK_SOFT)
+	_say(Vector2(46.0, cy + 92.0), str(villains.talk[0]).left(int(t * 40.0)), HORIZONTAL_ALIGNMENT_CENTER, W - 92.0, 19, CORAL)
+	_say(Vector2(46.0, cy + 132.0), str(villains.talk[1]).left(maxi(0, int((t - 1.2) * 40.0))), HORIZONTAL_ALIGNMENT_CENTER, W - 92.0, 19, CREAM)
 
-# One thought at the start of every third road, typed out letter by letter. It never stops the race.
+# First where we are, then one thought on every third road, typed out letter by letter, and the goal. It never stops the race.
 func _draw_story() -> void:
-	if endless or duel.versus or run_time > STORY_TIME or takedown_banner_timer > 0.0:
+	if duel.versus or takedown_banner_timer > 0.0 or level_rules.is_empty() or state == State.TITLE or state == State.MAP or state == State.LOBBY or state == State.SCENE:
 		return
-	var lines: Array = (level_rules.get("story", []) as Array).duplicate()
-	if level_rules.has("goal"):
-		lines.append(GameData.goal_text(level_rules["goal"]))
-	var typed := int((run_time - 0.5) * 24.0)
+	if run_time < PLACE_TIME and leg == 0:
+		var show := clampf(run_time / 0.25, 0.0, 1.0) * clampf((PLACE_TIME - run_time) / 0.4, 0.0, 1.0)
+		var y := _hud_h() + 74.0
+		_say(Vector2(30.0, y), str(_road()["place"]), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 36, Color(CREAM, show), true)
+		_say(Vector2(30.0, y + 32.0), str(_road()["country"]), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(SUN, show), true)
+		return
+	if endless or run_time > STORY_TIME or run_time < PLACE_TIME:
+		return
+	var lines: Array = level_rules.get("story", [])
+	var typed := int((run_time - PLACE_TIME) * 26.0)
 	var a := clampf((STORY_TIME - run_time) / 0.5, 0.0, 1.0)
 	for i in lines.size():
 		var line := str(lines[i])
 		if typed > 0:
-			var full := _hud_h() + 60.0 + 30.0 * float(i)
-			_say(Vector2(30.0, full), line.left(typed), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(TEAL.lightened(0.35) if line.begins_with("GOAL") else (CREAM if i == 0 else SUN), a), true)
+			_say(Vector2(30.0, _hud_h() + 60.0 + 30.0 * float(i)), line.left(typed), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(CREAM if i == 0 else SUN, a), true)
 		typed -= line.length() + 6
+	if level_rules.has("goal"):
+		_draw_goal(Vector2(W * 0.5, _hud_h() + 62.0 + 34.0 * float(lines.size())), level_rules["goal"], 26, Color(CREAM, a * clampf((run_time - PLACE_TIME) / 0.3, 0.0, 1.0)), true)
+
+# The goal of a road without words: a star, a stopwatch or a heart, and a number.
+func _draw_goal(c: Vector2, goal: Dictionary, size: int, col: Color, edge := false) -> void:
+	var number := GameData.goal_number(goal)
+	var wide := float(number.length()) * float(size) * 0.8
+	var r := float(size) * 0.52
+	var at := Vector2(c.x - wide * 0.5 - r * 0.6, c.y)
+	var red := Color(CORAL, col.a)
+	var gold := Color(SUN, col.a)
+	if goal.has("life"):
+		draw_colored_polygon(_make_heart_poly(at.x, at.y, r * 2.35), Color(INK, col.a))
+		draw_colored_polygon(_make_heart_poly(at.x, at.y, r * 1.85), red)
+	elif goal.has("time"):
+		draw_rect(Rect2(at.x - r * 0.28, at.y - r * 1.5, r * 0.56, r * 0.6), Color(INK, col.a))
+		draw_circle(at, r * 1.18, Color(INK, col.a))
+		draw_circle(at, r * 0.95, Color(CREAM, col.a))
+		draw_line(at, at + Vector2(0.0, -r * 0.7), Color(INK, col.a), 2.5)
+		draw_line(at, at + Vector2(r * 0.5, r * 0.2), red, 2.5)
+	else:
+		for pass_i in 2:
+			var pts := PackedVector2Array()
+			for k in 10:
+				pts.append(at + Vector2.from_angle(-PI * 0.5 + float(k) * PI / 5.0) * r * (1.45 if pass_i == 0 else 1.1) * (1.0 if k % 2 == 0 else 0.5))
+			draw_colored_polygon(pts, Color(INK, col.a) if pass_i == 0 else gold)
+	_say(Vector2(at.x + r * 1.7, c.y + float(size) * 0.42), number, HORIZONTAL_ALIGNMENT_LEFT, 260.0, size, col, edge)
 
 func _draw_takedown_banner() -> void:
 	if takedown_banner_timer <= 0.0:
@@ -4025,6 +4146,11 @@ func _draw_nitro() -> void:
 	draw_circle(c + Vector2(0.0, 5.0), r + 5.0, Color(INK, 0.35))
 	draw_circle(c, r + 5.0, CREAM if ready_now else INK_SOFT)
 	draw_circle(c, r, INK)
+	if not duel.versus: # the rage meter: a ring around it
+		draw_arc(c, r + 13.0, -PI * 0.5, PI * 1.5, 48, Color(INK, 0.55), 9.0)
+		if rage > 0.5:
+			var hot := CORAL if rage_time <= 0.0 else CORAL.lerp(SUN, 0.5 + 0.5 * sin(wave_time * 16.0))
+			draw_arc(c, r + 13.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(rage / 100.0, 0.0, 1.0), 48, hot, 6.0)
 	var top := r - 2.0 * r * clampf(boost / 100.0, 0.0, 1.0) # height of the fill, from +r (empty) to -r (full)
 	if top < r - 1.0:
 		var half := acos(clampf(top / r, -1.0, 1.0))
@@ -4124,14 +4250,16 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 		var on := car_id == ("volt_hatch" if ev else "pony_gt")
 		var rect := Rect2(66.0 if ev else 278.0, cy - 206.0, 196.0, 214.0)
 		tap_buttons["pick_ev" if ev else "pick_gas"] = rect
-		var x := rect.get_center().x
+		var sway := bend_at(cy - 118.0) # they follow the road
+		var turn := -atan((bend_at(cy - 88.0) - bend_at(cy - 148.0)) / 60.0)
+		var x := rect.get_center().x + sway
 		var big := 1.32 if on else 1.0
-		_draw_car_shape(x, cy - 118.0 + (sin(wave_time * 5.0) * 1.5 if on else 0.0), 42.0 * big, 76.0 * big, car["body_color"], car["accent_color"], 0.0, true, ev, "cyber" if ev else "muscle", true, on)
+		_draw_car_shape(x, cy - 118.0 + (sin(wave_time * 5.0) * 1.5 if on else 0.0), 42.0 * big, 76.0 * big, car["body_color"], car["accent_color"], turn, true, ev, "cyber" if ev else "muscle", true, on)
 		if on:
-			gift.draw_bow(x, cy - 118.0 + sin(wave_time * 5.0) * 1.5, 0.0, big * 1.1)
+			gift.draw_bow(x, cy - 118.0 + sin(wave_time * 5.0) * 1.5, turn, big * 1.1)
 		if not on:
 			draw_rect(Rect2(x - 26.0, cy - 160.0, 58.0, 90.0), Color(_style()["road"], 0.5))
-		_say(Vector2(rect.position.x, cy - 34.0), "EV" if ev else "GAS", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 24 if on else 18, SUN if on else MIST, true)
+		_say(Vector2(rect.position.x + sway, cy - 34.0), "EV" if ev else "GAS", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 24 if on else 18, SUN if on else MIST, true)
 
 	# The next stretch of road
 	var lv: Dictionary = GameData.road(level)
@@ -4280,12 +4408,11 @@ func _draw_map() -> void:
 	var lv: Dictionary = GameData.road(level)
 	_say(Vector2(16.0, cy + 86.0), ("SIDE TRIP " if GameData.is_trip(level) else "STOP ") + GameData.road_tag(level), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, SUN, true)
 	_say(Vector2(16.0, cy + 112.0), str(lv["place"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 22, CREAM, true)
-	_say(Vector2(16.0, cy + 134.0), str(lv["name"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, CREAM, true)
+	_say(Vector2(16.0, cy + 134.0), str(lv["country"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, CREAM, true)
 	_draw_star(26.0, cy + 160.0, 10.0, true)
 	_say(Vector2(44.0, cy + 167.0), "%d/%d" % [total, GameData.road_count() * 3], HORIZONTAL_ALIGNMENT_LEFT, 150.0, 18, CREAM, true)
-	var goal := GameData.goal_text(lv["goal"])
-	_draw_medal(Vector2(W * 0.5 - float(goal.length()) * 6.0 - 22.0, cy + 278.0), 11.0, save.has_medal(level))
-	_say(Vector2(0.0, cy + 285.0), goal, HORIZONTAL_ALIGNMENT_CENTER, W, 15, CREAM, true)
+	_draw_goal(Vector2(W * 0.5 + 14.0, cy + 280.0), lv["goal"], 22, CREAM, true)
+	_draw_medal(Vector2(W * 0.5 - 98.0, cy + 280.0), 11.0, save.has_medal(level))
 	_draw_button("title", Rect2(56.0, cy + 318.0, 150.0, 70.0), "BACK", INK_SOFT, CREAM, INK, 22)
 	_draw_button("endless", Rect2(222.0, cy + 318.0, 262.0, 70.0), "ENDLESS", CORAL, CREAM, INK, 30)
 	if int(save.data["best_endless_m"]) > 0:
@@ -4388,9 +4515,8 @@ func _draw_result_overlay() -> void:
 	var goal: Dictionary = {} if endless or duel.versus else level_rules.get("goal", {})
 	_pixel_box(Rect2(46.0, cy - 268.0, W - 92.0, 520.0 if goal.is_empty() else 556.0), INK, SUN if won else CORAL)
 	if not goal.is_empty():
-		var text := GameData.goal_text(goal)
-		_draw_medal(Vector2(W * 0.5 + 10.0 - float(text.length()) * 6.0 - 20.0, cy + 255.0), 13.0, medal and result_time > 1.2)
-		_say(Vector2(86.0, cy + 262.0), text, HORIZONTAL_ALIGNMENT_CENTER, W - 152.0, 15, SUN if medal else MIST)
+		_draw_medal(Vector2(W * 0.5 - 98.0, cy + 256.0), 13.0, medal and result_time > 1.2)
+		_draw_goal(Vector2(W * 0.5 + 14.0, cy + 256.0), goal, 22, SUN if medal else MIST)
 
 	var title: String = duel.result_title() if duel.versus else "FINISH!" if won else (fail_reason if fail_reason != "" else "OUT")
 	if not duel.versus:

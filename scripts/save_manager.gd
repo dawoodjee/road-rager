@@ -39,6 +39,7 @@ const DEFAULTS := {
 	"total_takedowns": 0,
 	"duels": 0,
 	"duel_wins": 0,
+	"villains": {}, # who has met you and what beat them, see villains.gd
 	"signs_seen": {}, # how often each billboard was properly seen, stays on the device
 	"unlocked_cars": ["volt_hatch", "pony_gt"],
 }

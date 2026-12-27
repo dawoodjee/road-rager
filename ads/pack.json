@@ -17,9 +17,23 @@
 		{"id": "nap_banner", "kind": "banner", "picture": "nap_banner.png"},
 		{"id": "tide_banner", "kind": "banner", "picture": "tide_banner.png"},
 		{"id": "mom_banner", "kind": "banner", "picture": "mom_banner.png"},
-		{"id": "fog_cola", "kind": "product", "scene": "lab", "name": "FOG COLA", "picture": "fog_cola.png"},
-		{"id": "moo_ish", "kind": "product", "scene": "home", "name": "MOO-ISH", "picture": "moo_ish.png"},
-		{"id": "lair_cover", "kind": "product", "scene": "city", "name": "LAIR COVER", "picture": "lair_cover.png"},
-		{"id": "pharaoh_fries", "kind": "product", "scene": "tower", "name": "PHARAOH FRIES", "picture": "pharaoh_fries.png"}
+		{"id": "nandont", "kind": "board", "picture": "nandont.png", "in": ["SOUTH AFRICA", "MOZAMBIQUE", "ZAMBIA"]},
+		{"id": "mrs_bawl", "kind": "board", "picture": "mrs_bawl.png", "in": ["SOUTH AFRICA"]},
+		{"id": "empty_n", "kind": "board", "picture": "empty_n.png", "in": ["SOUTH AFRICA", "ZAMBIA"]},
+		{"id": "shopleft", "kind": "board", "picture": "shopleft.png", "in": ["SOUTH AFRICA", "MOZAMBIQUE", "ZAMBIA"]},
+		{"id": "dsnow", "kind": "board", "picture": "dsnow.png", "in": ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "ZAMBIA"]},
+		{"id": "m_pesky", "kind": "board", "picture": "m_pesky.png", "in": ["KENYA", "MOZAMBIQUE"]},
+		{"id": "trade_pawn", "kind": "board", "picture": "trade_pawn.png", "in": ["ZAMBIA"]},
+		{"id": "dangoat", "kind": "board", "picture": "dangoat.png", "in": ["ZAMBIA"]},
+		{"id": "ethereal", "kind": "board", "picture": "ethereal.png", "in": ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "DJIBOUTI", "EGYPT", "ZAMBIA"]},
+		{"id": "chipsea_sign", "kind": "board", "picture": "chipsea_sign.png", "in": ["EGYPT"]},
+		{"id": "ju_hay_nay", "kind": "board", "picture": "ju_hay_nay.png", "in": ["EGYPT"]},
+		{"id": "tea_bride", "kind": "board", "picture": "tea_bride.png", "in": ["EGYPT"]},
+		{"id": "dsnow_live", "kind": "screen", "picture": "dsnow_live.png", "frames": 4, "in": ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "ZAMBIA"]},
+		{"id": "ethereal_banner", "kind": "banner", "picture": "ethereal_banner.png", "in": ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "DJIBOUTI", "EGYPT", "ZAMBIA"]},
+		{"id": "maze_o", "kind": "product", "scene": "lab", "name": "MAZE-O", "picture": "maze_o.png"},
+		{"id": "ouchma", "kind": "product", "scene": "home", "name": "OUCHMA RUSKS", "picture": "ouchma.png"},
+		{"id": "m_pesky_phone", "kind": "product", "scene": "city", "name": "M-PESKY", "picture": "m_pesky_phone.png"},
+		{"id": "chipsea", "kind": "product", "scene": "tower", "name": "CHIPSEA", "picture": "chipsea.png"}
 	]
 }

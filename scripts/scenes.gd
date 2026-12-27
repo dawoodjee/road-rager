@@ -16,19 +16,19 @@ const TOP := 330.0 # the picture, above and below the middle of the screen
 const LOW := 120.0
 
 const SCENES := {
-	2: {"id": "lab", "ad": "FOG COLA", "pages": [
+	2: {"id": "lab", "ad": "MAZE-O", "pages": [
 		["THE GAME WAS THE EXPERIMENT.", "THE HIGH SCORE WAS HIS PULSE."],
 		["DOC: YOU ARE THE CHOSEN DRIVER.", "JR: I CHOOSE THE EXIT."],
 		["THAT WAS A WALL.", "IT IS AN EXIT NOW."]]},
-	5: {"id": "home", "ad": "MOO-ISH MILK", "pages": [
+	5: {"id": "home", "ad": "OUCHMA RUSKS", "pages": [
 		["JR WENT HOME TO MISS DEMEANOR.", "MISS DEMEANOR WAS NOT HOME."],
-		["THE NOTE SAID: WE HAVE HER.", "ALSO, WE DRANK YOUR MILK."],
+		["THE NOTE SAID: WE HAVE HER.", "ALSO, WE ATE YOUR RUSKS."],
 		["THEY TOOK HIS BELOVED.", "THEY LEFT THE DISHES. MONSTERS."]]},
-	8: {"id": "city", "ad": "LAIR COVER", "pages": [
+	8: {"id": "city", "ad": "M-PESKY", "pages": [
 		["IN THE WICKED CITY, NO ONE", "IS INNOCENT. NOT EVEN BOB."],
 		["BOB: REASON FOR DESTRUCTION?", "JR: YES."],
 		["DESTRUCTION: JUSTIFIED.", "PLEASE KEEP YOUR RECEIPT."]]},
-	11: {"id": "tower", "ad": "PHARAOH FRIES", "pages": [
+	11: {"id": "tower", "ad": "CHIPSEA", "pages": [
 		["JR BEAT 12 BOSSES TO SAVE HER.", "SHE HAD ESCAPED ON TUESDAY."],
 		["MISS D: VIA THE COAST? REALLY?", "JR: IT WAS SCENIC."],
 		["MISS D: GET IN. I AM DRIVING.", "TO BE CONTINUED. FASTER."]]},

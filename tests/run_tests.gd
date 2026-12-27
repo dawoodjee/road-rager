@@ -46,6 +46,9 @@ func _initialize() -> void:
 		"endless": test_endless()
 		"knockout": test_knockout()
 		"bosses": test_bosses()
+		"villains": test_villains()
+		"rage": test_rage()
+		"surprise": test_surprise()
 		"missile": test_missile()
 		"verge": test_verge()
 		"guests": test_guests()
@@ -224,7 +227,7 @@ func test_rules() -> void:
 	ok(big["hp"] == 3 and m.hazards.size() == 1, "a car nobody touched drives over a pothole unharmed")
 	big["knocked"] = 1.0
 	m._drive_traffic(big, 0, DT)
-	ok(big["hp"] == 2 and m.hazards.is_empty(), "a knocked car loses a life in a pothole")
+	ok(big["hp"] == 2 and m.hazards.size() == 1, "a knocked car loses a life in a pothole, and the pothole stays")
 	big.merge({"shunted_timer": 1.0, "vx": 900.0, "x": m.ROAD_RIGHT - 14.0}, true)
 	m._drive_traffic(big, 0, DT)
 	ok(big["hp"] == 1 and not big["wrecked"], "a big car survives one hit on the kerb")
@@ -616,7 +619,7 @@ func test_rules() -> void:
 	m._resume()
 	steps(m, 1.6)
 	ok(m.state == m.State.BOSS_INTRO, "pause during the boss card returns to it")
-	steps(m, 2.6)
+	steps(m, 3.9)
 	ok(m.state == m.State.PLAYING and m.boss["active"], "boss arrives")
 	for i in 6:
 		m._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
@@ -631,7 +634,7 @@ func test_rules() -> void:
 	touch(m, true, Vector2(200, 700))
 	steps(m, 0.3)
 	ok(m.state == m.State.BOSS_INTRO and m.pointer_down, "thumb stays on the wheel through the boss card")
-	steps(m, 2.6)
+	steps(m, 3.9)
 	var vx: float = m.player_vx
 	drag(m, Vector2(230, 700))
 	ok(m.player_vx > vx, "steering works right after the boss card")
@@ -2185,9 +2188,181 @@ func test_knockout() -> void:
 		done(m)
 
 # The burning biker and the UFO: what hurts, what does not, and that both can be beaten.
+# They remember what beat them, stay away for a while, and never leave a road without a boss.
+func test_villains() -> void:
+	for id: String in GD.BOSSES:
+		var lines: Dictionary = load("res://scripts/villains.gd").LINES[id]
+		ok(lines["again"].size() == 3 and lines["first"].size() == 2, id + " has all its lines")
+		for pair: Array in lines["first"] + lines["again"] + [lines["gloat"]]:
+			for line: String in pair:
+				ok(line.length() <= 28 and line == line.to_upper(), "fits: " + line)
+	var m := game(5)
+	var v = m.villains
+	m.save.data["villains"] = {}
+	var away := {}
+	for turn in 80: # beaten every single time
+		m.level_rules = GD.road(turn % GD.road_count())
+		v.announce()
+		var who: String = v.who
+		ok(not away.has(who) or turn - int(away[who]) > 4, "%s was away long enough before turn %d" % [who, turn])
+		away[who] = turn
+		m._spawn_stage_boss()
+		ok(m.boss["who"] == who and m.boss["ready"] == v.ready(who), "the announced one comes")
+		m.boss["hp"] = 0.1
+		m._damage_boss(1.5, 1 + turn % 3)
+		ok(not m.boss["active"] and v.ready(who) == 1 + turn % 3, "%s learns" % who)
+	ok(away.size() == GD.BOSSES.size(), "everybody turns up")
+	# Prepared: the same trick does less, any other does all
+	for how in [1, 2, 3]:
+		m.save.data["villains"] = {"rivet_beat": 1, "rivet_by": how, "bosses": 9}
+		m.level_rules = {"who": "rivet", "boss": 4.0}
+		v.announce()
+		m._spawn_stage_boss()
+		ok(m.boss["max_hp"] == 5.0 and v.talk == v.LINES["rivet"]["again"][how - 1], "tougher, and says why")
+		m._damage_boss(1.0, how)
+		ok(is_equal_approx(m.boss["hp"], 4.4), "prepared for %d" % how)
+		m._damage_boss(1.0, how % 3 + 1)
+		ok(is_equal_approx(m.boss["hp"], 3.4), "not for the others")
+	# It won, so it gloats next time
+	m.rage_time = 0.0
+	m.hearts = 0.1
+	m.state = m.State.PLAYING
+	m.invuln_timer = 0.0
+	m._take_damage(1.0)
+	m.boss = {"active": false}
+	v.announce()
+	ok(v.talk == v.LINES["rivet"]["gloat"], "it gloats once")
+	v.announce()
+	ok(v.talk != v.LINES["rivet"]["gloat"], "only once")
+	# Junk in the save
+	for junk: Variant in [7, null, [], "x", {"rivet_beat": -4, "rivet_by": 99, "bosses": INF}, {"rivet_beat": "many"}, {"rivet_beat": 1e18, "rivet_by": 1e18, "rivet_met": 1e18}]:
+		m.save.data["villains"] = SaveManager.coerce(junk, {})
+		v.announce()
+		m._spawn_stage_boss()
+		ok(GD.BOSSES.has(v.who) and is_finite(m.boss["hp"]) and m.boss["hp"] > 0.0 and m.boss["hp"] < 12.0, "a boss comes whatever the save says")
+	done(m)
+	# Every one of them, played for real, prepared or not
+	for id: String in GD.BOSSES:
+		for how in 4:
+			var g := game(6 + how)
+			g.save.data["levels"] = "3".repeat(17)
+			g._pick_level(6)
+			g._start_run(6 + how)
+			g.save.data["villains"] = {} if how == 0 else {id + "_beat": 1, id + "_by": how, "bosses": 9}
+			g.level_rules = g.level_rules.duplicate()
+			g.level_rules["who"] = id
+			g.distance = g.stage_len * g.boss_at
+			for i in 60 * 24:
+				g.hearts = 5.0
+				g.energy = 100.0
+				g.player_vx += sin(float(i) * 0.07) * 40.0
+				if i % 240 == 0:
+					g.boost = 100.0
+					g._try_activate_boost()
+				g._process(DT)
+				if i % 60 == 0:
+					g.queue_redraw()
+				if g.state == g.State.WIN:
+					break
+			ok(g.boss_intro_done and g.repairs == 0 and g.villains.trail.size() <= 90, "%s with %d: all well" % [id, how])
+			done(g)
+
+# Close calls fill it, a hit empties it, and while it lasts nothing hurts you. Never with a friend.
+func test_rage() -> void:
+	var m := game(3)
+	m._start_run(3)
+	m.fill_rage(60.0)
+	ok(m.rage == 60.0 and m.rage_time == 0.0, "part of the way")
+	m._take_damage(1.0)
+	ok(m.rage == 0.0, "a hit empties it")
+	m.invuln_timer = 0.0
+	m.hearts = 4.0
+	m.fill_rage(120.0)
+	ok(m.rage_time > 5.0 and m.ramming(), "full: rage")
+	m._take_damage(1.0)
+	ok(m.hearts == 4.0, "nothing hurts")
+	var before: float = m.rage_time
+	m.fill_rage(100.0)
+	ok(m.rage_time == before, "it cannot be made longer")
+	for i in 60 * 7:
+		m.traffic.clear()
+		m.hazards.clear()
+		m._process(DT)
+	ok(m.rage_time == 0.0 and m.rage < 100.0 and not m.ramming(), "it ends")
+	m.duel.versus = true
+	m.rage = 0.0
+	m.fill_rage(500.0)
+	ok(m.rage == 0.0, "not with a friend")
+	m.duel.versus = false
+	done(m)
+	# A pothole stays, and counts once
+	m = game(3)
+	m._start_run(3)
+	m.traffic.clear()
+	m.hazards.assign([{"kind": "pothole", "x": m.player_x, "y": m.player_y - 12.0, "r": 19.0, "seed": 1.0}])
+	for i in 8:
+		m._update_entities(DT, 60.0)
+	ok(m.hazards.size() == 1 and m.pothole_hits == 1, "the hole is still there, counted once (%d)" % m.pothole_hits)
+	done(m)
+
+# One big moment on every solo road: it comes, it goes, it never hurts.
+func test_surprise() -> void:
+	for lv in GD.road_count():
+		for run in 2:
+			var m := game(20 + run)
+			m.save.data["levels"] = "3".repeat(17)
+			m._pick_level(lv)
+			m._start_run(20 + run)
+			var had := ""
+			var closest := 5.0
+			for i in 60 * 80:
+				m.energy = 100.0
+				m.hearts = 5.0
+				m.guests.next = ""
+				m._process(DT)
+				if m.surprise.kind != "":
+					had = m.surprise.kind
+				if m.distance / m.stage_len > m.boss_at - 0.02:
+					break
+			ok((had != "") != bool(GD.road(lv).get("herd", false)), "%s: %s" % [GD.road(lv)["place"], had])
+			ok(m.repairs == 0, "nothing broke")
+			done(m)
+	for what: String in ["leap", "melons", "ball"]:
+		var m := game(4)
+		m.save.data["levels"] = "3".repeat(17)
+		m._pick_level(8)
+		m._start_run(4)
+		steps(m, 3.0)
+		m.traffic.clear()
+		m.hazards.clear()
+		m.surprise.arrive(what)
+		for i in 60 * 45:
+			m.spawn_timer = 9.0
+			m.rear_spawn_timer = 9.0
+			m.hazard_timer = 9.0
+			m.next_service_dist = INF
+			m.robots.plan.clear()
+			m.guests.next = ""
+			m.distance = 900.0
+			m.energy = 100.0
+			m.player_x = 270.0 + sin(float(i) * 0.02) * 120.0
+			m._process(DT)
+			m.queue_redraw()
+			if m.surprise.kind == "":
+				break
+		ok(m.surprise.kind == "" and m.hearts == 5.0, "%s leaves and nobody is hurt" % what)
+		m.surprise.arrive(what)
+		for one: Dictionary in m.surprise.things:
+			one["x"] = NAN
+		m.surprise.at = NAN
+		m.surprise.age = INF
+		m._process(DT)
+		ok(m.repairs == 0, "strange numbers are swept up")
+		done(m)
+
 func test_bosses() -> void:
 	for who: String in GD.BOSSES:
-		var used := who == "car"
+		var used := false
 		for lv in GD.LEVELS:
 			used = used or lv.get("who", "") == who
 		ok(used, "%s waits on some road" % who)
@@ -2550,8 +2725,8 @@ func test_guests() -> void:
 func test_goals() -> void:
 	for i in GD.LEVELS.size():
 		var goal: Dictionary = GD.LEVELS[i].get("goal", {})
-		var text: String = GD.goal_text(goal)
-		ok(not goal.is_empty() and text.length() <= 34, "road %d: %s" % [i + 1, text])
+		var text: String = GD.goal_number(goal)
+		ok(goal.size() == 1 and text.length() <= 5 and text.length() >= 2, "road %d: %s" % [i + 1, text])
 		for met: bool in [true, false]:
 			var m := game(3)
 			m.save.data["levels"] = "3".repeat(12)
@@ -3014,7 +3189,7 @@ func test_trips() -> void:
 		var before: String = s.data["levels"]
 		s.set_level_stars(i, 2)
 		ok(s.level_stars(i) == 2 and (s.data["levels"] as String).begins_with(before) and (from + 2 >= first or not s.level_open(from + 2)), "its stars leave the coast alone")
-		ok(GD.STYLES.has(road["look"]) and GD.goal_text(road["goal"]).length() <= 34 and str(road["place"]).length() <= 14, "%s is complete" % road["name"])
+		ok(GD.STYLES.has(road["look"]) and road["goal"].size() == 1 and str(road["place"]).length() <= 14 and str(road["country"]).length() in range(4, 20), "%s is complete" % road["name"])
 		for land: String in road.get("lands", []):
 			ok(GD.STYLES.has(land), "land " + land)
 		if road.has("lands"): # it starts in the first land and gets to the last
@@ -3298,7 +3473,7 @@ func test_eras() -> void:
 func test_signs() -> void:
 	var m := game()
 	var S = m.signs
-	ok(S.ads.size() == 20, "all ads are in the pack, got %d" % S.ads.size())
+	ok(S.ads.size() == 34, "all ads are in the pack, got %d" % S.ads.size())
 	for ad: Dictionary in S.ads:
 		ok(ad["pic"] != null, "%s has its picture" % ad["id"])
 	for kind: String in S.SIZES:
@@ -3309,6 +3484,17 @@ func test_signs() -> void:
 	for i in 10:
 		had[S._draw_one(kinds)["id"]] = true
 	ok(had.size() == 10, "ten signs, ten different ads")
+	# Each country has its own, and never those of another
+	for i in GD.road_count():
+		m.level = i
+		var land := str(GD.road(i)["country"])
+		var home := 0
+		for k in 20:
+			var ad: Dictionary = S._draw_one(["board"] as Array[String])
+			home += 1 if land in ad["in"] else 0
+			ok(land in ad["in"] or (ad["in"].is_empty() and not land in ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "DJIBOUTI", "EGYPT", "ZAMBIA"]), "%s may hang in %s" % [ad["id"], land])
+		ok(home == 20 or home == 0, "%s: all or none from here" % land)
+	m.level = 0
 
 	# Broken packs
 	var dir := "user://ads"

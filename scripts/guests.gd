@@ -95,7 +95,7 @@ func step(delta: float, dy: float) -> void:
 	mend()
 	_fade(delta, dy)
 	if who == "":
-		if next != "" and m.distance / m.stage_len >= at_share and not bool(m.boss.get("active", false)) and (next != "time" or _free_lane() >= 0) and not m.sprint.busy():
+		if next != "" and m.distance / m.stage_len >= at_share and not bool(m.boss.get("active", false)) and (next != "time" or _free_lane() >= 0) and not m.sprint.busy() and not m.surprise.busy():
 			arrive(next)
 			next = ""
 		return

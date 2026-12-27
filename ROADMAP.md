@@ -8,7 +8,7 @@ Each iteration is a game you can hand to someone. The game stays on `0.x` until 
 |---|---|---|---|
 | 0.1 | Unbreakable | Today's game, solid on any screen, with 3 stars to chase | phone, Mac |
 | 0.2 | Head to head | 12 stages with a boss each, and races against a friend on the same Wi-Fi or over the internet | phone, Mac, web |
-| 0.3 | Billboards | A few calm billboards, products in the story scenes, and a link anyone can open | phone, web |
+| 0.3 | Billboards | A few calm billboards, products in the story scenes, a link anyone can open, and villains that remember | phone, web |
 | 0.4 | Garage | 8 cars that feel different and are hard to earn | phone, web |
 | 0.5 | Boss rush | Every boss has its own trick, stages have surprises and small missions | phone, web |
 | 0.6 | Alive | Traffic with character, weather, better sound and art | phone, web |
@@ -64,6 +64,14 @@ Each iteration is a game you can hand to someone. The game stays on `0.x` until 
 - Product placement in the story scenes is the main place for ads. See "In-world ads".
 - Web version on a shareable link. iPhone and iPad players can add it to their home screen, so no Apple licence is needed.
 - **Tests:** an ad never covers the road, a car, a pickup or the top bar. Broken, missing or oversized ad art falls back to a house ad. Ads change nothing about a race. The web build loads and plays in Chrome and Safari sizes.
+
+### Agreed on 2026-12-27, nothing past 0.5 for now
+- **0.3.3** (out together): potholes stay, the menu moves as one, place and country at the start, goals as picture and number, rage meter, one surprise a road, villains that remember, joke brands per country.
+- **0.4.0** the Kalahari (red dunes, meerkats, a dust storm), reached **without a cut**: you drive from the road into the desert while land, light and music change slowly. And season 2, Egypt to Senegal: 8 roads and 3 side trips, with its own colours, music and story.
+- **0.4.1** Google sign-in to keep progress on several devices. It stores the Google account number and progress only. A name is optional, anonymous is the default, there is a delete button, and playing without it stays possible.
+- **0.5.0** season 3, Senegal to Namibia and back to Cape Town.
+
+The sections below were written earlier. They follow after 0.5.0 and get new numbers then.
 
 ### 0.4 Garage
 - The 6 locked cars become real, each with its own shape, handling and one quirk.
