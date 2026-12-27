@@ -43,7 +43,7 @@ func plan_ahead() -> void:
 func _land_ok() -> bool:
 	if m.eras.here != "":
 		return false
-	return not m.scenery.land(m._style()) in ["grid", "bridge", "tunnel"]
+	return not m.scenery.land(m._style()) in ["grid", "bridge", "tunnel", "karoo", "dunes", "chalk"]
 
 func _one(kind: String, x: float, y: float) -> Dictionary:
 	var one := {"kind": kind, "x": x, "y": y, "dir": 1.0, "pace": 0.0, "jump": 0.0, "to": x, "seen": false, "skin": SKINS[dice.randi_range(0, 3)], "shirt": SHIRTS[dice.randi_range(0, 5)], "age": dice.randf_range(0.0, 3.0), "look": dice.randi_range(0, 2)}
@@ -53,7 +53,7 @@ func _one(kind: String, x: float, y: float) -> Dictionary:
 func group(y: float) -> void:
 	var edge: float = m.ROAD_LEFT
 	var who := dice.randi_range(0, 2)
-	if who == 2 and m.scenery.land(m._style()) in ["avenue", "square"]: # no goats in New York
+	if who == 2 and m.scenery.land(m._style()) in ["avenue", "square", "medina", "blue"]: # no goats in New York
 		who = 0
 	match who:
 		0:

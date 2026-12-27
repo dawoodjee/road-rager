@@ -138,6 +138,9 @@ func rect_of(one: Dictionary) -> Rect2:
 func fits(y: float, kind: String) -> bool:
 	return m.ROAD_RIGHT + OFF + SIZES[kind].x + 3.0 + maxf(0.0, maxf(m.bend_at(y), m.bend_at(y - SIZES[kind].y))) <= m.W + m._ox()
 
+func near(y: float) -> bool:
+	return signs.any(func(one): return absf(float(one["y"]) - 40.0 - y) < 90.0)
+
 func put(y: float, ad := {}) -> Dictionary:
 	if ad.is_empty():
 		var kinds: Array[String] = ["board", "poster"]

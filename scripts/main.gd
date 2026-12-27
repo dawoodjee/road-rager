@@ -8,6 +8,7 @@ extends Node2D
 
 const GameData := preload("res://scripts/game_data.gd")
 const RealBends := preload("res://scripts/real_bends.gd")
+const Passage := preload("res://scripts/passage.gd")
 const SaveManager := preload("res://scripts/save_manager.gd")
 const SoundFX := preload("res://scripts/sound_fx.gd")
 const Soak = preload("res://scripts/soak.gd")
@@ -77,6 +78,9 @@ var folk # people beside and on the road, see folk.gd
 var herd # elephants, see herd.gd
 var villains # the rival gang, see villains.gd
 var surprise # one big moment a road, see surprise.gd
+var passage # one land into the next, and the turn-off, see passage.gd
+var place_from := 0.0 # when the name of this place was last shown
+var map_season := 1
 var gift: Gift
 var eras # time travel, see eras.gd
 var sprint # a rival who wants to race, see sprint.gd
@@ -245,6 +249,7 @@ func _ready() -> void:
 	signs = Signs.new(self)
 	herd = Herd.new(self)
 	surprise = Surprise.new(self)
+	passage = Passage.new(self)
 	villains = Villains.new(self)
 	eras = Eras.new(self)
 	scenery = Scenery.new(self)
@@ -326,7 +331,11 @@ func _roll_prop_kind(idx := -1) -> String:
 			return "streetlight"
 		if idx < 0 and fx_rng.randf() < 0.8 / float(gap):
 			return "streetlight"
-	return scenery.roll(_style())
+	return scenery.roll(passage.plants())
+
+# With land on both sides, every second thing stands on the right.
+func _right_too() -> bool:
+	return passage.inland() > 0.9 and not _is_dark() and fx_rng.randf() < 0.5
 
 # Wider screens show more beach, so spread the scenery out and plant more of it.
 func _prop_offset() -> float:
@@ -341,6 +350,7 @@ func _seed_roadside() -> void:
 		roadside_items.append({
 			"y": cursor_y,
 			"kind": kind,
+			"right": _right_too(),
 			"offset": 10.0 if kind == "streetlight" else _prop_offset(),
 			"scale": fx_rng.randf_range(0.88, 1.28),
 			"fronds": fx_rng.randi_range(6, 7),
@@ -358,7 +368,7 @@ func _is_ev() -> bool:
 	return _current_car()["team"] == "EV"
 
 func _pal() -> Dictionary:
-	var base := _style()
+	var base: Dictionary = passage.colours()
 	var g := _golden()
 	if g <= 0.0:
 		return base
@@ -392,8 +402,9 @@ func bend_at(y: float) -> float:
 	var from := stage_len - GameData.LEG if duel.knockout else 0.0
 	var ease_in := smoothstep(0.0, 260.0, distance - from) * smoothstep(0.0, 260.0, stage_len - distance)
 	var road := _road()
-	if road.has("at") and RealBends.ROADS.has(road["look"]): # a real place bends like the real road
-		return ease_in * RealBends.sway(str(road["look"]), distance + roll_dist - from + (player_y - y) / PX_PER_M)
+	var row := str(road.get("row", road["look"]))
+	if road.has("at") and RealBends.ROADS.has(row): # a real place bends like the real road
+		return ease_in * RealBends.sway(row, distance + roll_dist - from + (player_y - y) / PX_PER_M)
 	var b: Array = road["bends"]
 	var wy := y - coast_phase
 	return ease_in * (float(b[0]) * sin(wy * TAU / float(b[1])) + float(b[2]) * sin(wy * TAU / float(b[3]) + 1.0))
@@ -523,13 +534,19 @@ func _next_leg() -> void:
 	eras.plan_ahead()
 	_enter_road()
 
+# The music of the land we are in.
+func tune() -> String:
+	return str(_style().get("tune", "COAST")) if not duel.versus else "COAST"
+
 # A road with "lands" passes through several of them.
 func _change_land(progress: float) -> void:
 	var lands: Array = level_rules.get("lands", [])
 	if endless or lands.is_empty() or eras.here != "":
 		return
 	var look := str(lands[mini(int(progress * lands.size()), lands.size() - 1)])
-	if look != style_mode:
+	if look != style_mode and level_rules.has("drift"):
+		passage.begin(look)
+	elif look != style_mode:
 		style_mode = look
 		flash = 0.4 # soft: there are cars on the road
 		_seed_roadside()
@@ -641,12 +658,15 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	folk.start()
 	herd.start()
 	surprise.start()
+	passage.start()
+	place_from = 0.0
 	villains.start()
 	eras.start()
 	signs.start()
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
+	sfx.set_tune(tune())
 	sfx.set_music(SoundFX.MusicMode.SCENIC)
 	save.data["selected_car"] = car_id
 	save.save_data()
@@ -945,29 +965,34 @@ func _go_on() -> void:
 
 # The coast road goes on to the next stop. A side trip ends at the map.
 func _next_stop() -> int:
-	return level + 1 if level + 1 < GameData.LEVELS.size() else -1
+	return -1 if GameData.is_trip(level) else GameData.beside(level, 1)
 
 # The road the arrows in the menu lead to, or -1. From a side trip you come back to the coast.
 func _beside(way: int) -> int:
-	var to := level + way
+	var to := GameData.beside(level, way)
 	if GameData.is_trip(level):
-		to = int(GameData.road(level)["from"]) + (1 if way > 0 else 0)
-	return to if to >= 0 and to < GameData.LEVELS.size() and save.level_open(to) else -1
+		var stop := int(GameData.road(level)["from"])
+		to = GameData.beside(stop, 1) if way > 0 else stop
+	elif to < 0: # the last stop of a season leads to the first of the next one, and back
+		var row := GameData.roads_of(GameData.season(level) + way, false)
+		if not row.is_empty():
+			to = row[0 if way > 0 else -1]
+	return to if to >= 0 and save.level_open(to) else -1
 
 # The side trip that this stop opens and that nobody has driven yet, or -1.
 func _new_trip() -> int:
-	for i in range(GameData.LEVELS.size(), GameData.road_count()):
-		if int(GameData.road(i)["from"]) == level and save.level_stars(i) == 0:
+	for i in GameData.road_count():
+		if GameData.is_trip(i) and int(GameData.road(i)["from"]) == level and save.level_stars(i) == 0:
 			return i
 	return -1
 
 func _after_scene() -> void:
 	if _next_stop() > level:
-		_pick_level(level + 1)
+		_pick_level(_next_stop())
 		_start_run()
 	else:
 		_go_home()
-		state = State.MAP
+		_open_map(GameData.season(level) + (1 if level == GameData.roads_of(GameData.season(level), false)[-1] else 0))
 
 func _handle_ui_tap(screen_pos: Vector2) -> bool:
 	if (state == State.WIN or state == State.EMPTY) and result_time < RESULT_LOCK:
@@ -987,7 +1012,11 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 				"start":
 					_start_run()
 				"map":
-					state = State.MAP
+					_open_map()
+				"season_prev":
+					map_season = maxi(1, map_season - 1)
+				"season_next":
+					map_season = mini(GameData.SEASONS.size(), map_season + 1)
 				"endless":
 					_start_run(-1, false, true)
 				"title":
@@ -1131,6 +1160,7 @@ func _repair() -> void:
 			if _strikes >= 3 or not _whole(group[i]):
 				group.remove_at(i)
 	robots.mend(_strikes >= 3)
+	passage.mend()
 	for tc in traffic:
 		if not tc.has_all(CAR_KEYS):
 			traffic.clear()
@@ -1385,6 +1415,7 @@ func _step(delta: float) -> void:
 	signs.step(delta, px_per_sec * delta)
 	herd.step(delta, px_per_sec * delta)
 	surprise.step(delta, px_per_sec * delta)
+	passage.step(px_per_sec * delta)
 	villains.step(delta, px_per_sec * delta)
 	eras.step(delta, px_per_sec * delta)
 	if duel.versus:
@@ -1411,7 +1442,7 @@ const VERGE := 30.0 # how far past the edge your car's middle can go
 const VERGE_PACE := 0.62
 const FLAT_LANDS: Array[String] = ["beach", "coconut", "white", "meadow", "hills", "forest", "lava", "desert", "savanna", "lake"]
 const SOFT_PROPS: Array[String] = ["bush", "umbrella"]
-const ANIMALS: Array[String] = ["cow", "camel", "zebra", "giraffe"] # they step aside
+const ANIMALS: Array[String] = ["cow", "camel", "zebra", "giraffe", "oryx", "sheep", "meerkat"] # they step aside
 
 func _verge_open() -> bool:
 	return not duel.versus and scenery.land(_style()) in FLAT_LANDS
@@ -1443,6 +1474,8 @@ func _drive_verge(delta: float) -> void:
 	for side: float in [-11.0, 11.0]:
 		skid_marks.append({"x": player_x + side, "y": player_y + 26.0, "life": 0.5, "col": Color(_style()["sand_wet"], 0.7)})
 	for item: Dictionary in roadside_items:
+		if bool(item.get("right", false)):
+			continue
 		var ix := ROAD_LEFT - 7.0 if str(item["kind"]) == "streetlight" else ROAD_LEFT - 14.0 - float(item["offset"])
 		if str(item["kind"]) in ANIMALS:
 			if absf(float(item["y"]) - player_y) < 260.0:
@@ -1516,6 +1549,7 @@ func _process_dying(delta: float) -> void:
 	signs.coast(dt, px_per_sec * dt)
 	herd.coast(dt, px_per_sec * dt)
 	surprise.coast(dt, px_per_sec * dt)
+	passage.step(px_per_sec * dt)
 	_update_fx(delta, px_per_sec)
 
 	if duel.versus:
@@ -1591,6 +1625,7 @@ func _roll_over_line(delta: float) -> void:
 	signs.coast(delta, px * delta)
 	herd.coast(delta, px * delta)
 	surprise.coast(delta, px * delta)
+	passage.step(px * delta)
 	if fx_rng.randf() < 0.5:
 		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
 		_emit_sparks(fx_rng.randf_range(ROAD_LEFT, ROAD_RIGHT), player_y - fx_rng.randf_range(60.0, 330.0), 4, cols[fx_rng.randi_range(0, 3)])
@@ -1614,6 +1649,7 @@ func _scroll_roadside(dy: float) -> void:
 			var kind := _roll_prop_kind()
 			item["y"] = top_seed - fx_rng.randf_range(0.0, 130.0)
 			item["kind"] = kind
+			item["right"] = _right_too()
 			item["offset"] = 10.0 if kind == "streetlight" else _prop_offset()
 			item["scale"] = fx_rng.randf_range(0.88, 1.28)
 			item["fronds"] = fx_rng.randi_range(6, 7)
@@ -2910,6 +2946,7 @@ func _draw() -> void:
 	scenery.draw_over(pal, _world_bounds())
 	signs.draw_plane()
 	_draw_finish_banner()
+	passage.draw()
 	_off_bend()
 	_draw_smoke()
 	_draw_streetlight_glows()
@@ -2921,6 +2958,7 @@ func _draw() -> void:
 	if flash > 0.0:
 		draw_rect(_full_rect(), Color(CREAM, flash))
 	_draw_rain()
+	passage.draw_dust()
 	_draw_speed_lines()
 	_draw_damage_vignette()
 	_draw_telegraphs()
@@ -2990,6 +3028,8 @@ func _draw_environment(pal: Dictionary) -> void:
 	var foam_outer := PackedVector2Array()
 	var foam_inner := PackedVector2Array()
 	var rough := float(pal.get("rough", 1.0)) # each level has its own sea
+	var inland: float = passage.inland()
+	var far := inland * (x_right - ROAD_RIGHT + 190.0) # the sea falls back
 
 	for s_i in n_steps:
 		var wy := shore_from + float(s_i) * shore_step
@@ -2998,7 +3038,7 @@ func _draw_environment(pal: Dictionary) -> void:
 		# waves belong to the water, so they pass by with the coast, and the whole edge washes in and out
 		var swell := (sin(world_y * 0.021 + wave_time * 1.7) * 4.6 + cos(world_y * 0.043 - wave_time * 1.2) * 2.4 + sin(wave_time * 1.05 + world_y * 0.003) * 6.0) * rough
 
-		var dry_x := ROAD_RIGHT + 18.0 + cove * 0.7 + bend_at(wy)
+		var dry_x := ROAD_RIGHT + 18.0 + cove * 0.7 + bend_at(wy) + far
 		var wet_x := dry_x + 11.0 + swell * 0.35
 		var sh_x := wet_x + 24.0 + swell
 		var mid_x := sh_x + 30.0 + cove * 0.4
@@ -3042,14 +3082,14 @@ func _draw_environment(pal: Dictionary) -> void:
 			draw_line(foam_outer[i], foam_outer[i + 1], Color(pal["foam"], 0.52), 2.2)
 
 	var glint_span := int(maxf(120.0, x_right - ROAD_RIGHT - 90.0))
-	for s_i in 16 + int(_ox() / 12.0):
+	for s_i in (16 + int(_ox() / 12.0) if inland < 0.98 else 0):
 		var sy := fmod(float(s_i) * 149.0 + coast_phase, span_h) + y_top
-		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span) + sin(wave_time * 1.3 + float(s_i)) * 7.0 + bend_at(sy)
+		var sx := ROAD_RIGHT + 66.0 + float((s_i * 131) % glint_span) + sin(wave_time * 1.3 + float(s_i)) * 7.0 + bend_at(sy) + far
 		var sw := 9.0 + float((s_i * 11) % 14)
 		draw_line(Vector2(sx, sy), Vector2(sx + sw, sy), Color(pal["foam"], 0.48), 2.0)
 
 	scenery.draw_right(pal, wb)
-	if not scenery.land(pal) in ["grid", "savanna", "tunnel", "avenue", "square"] and eras.here == "":
+	if not scenery.land(pal) in ["grid", "savanna", "tunnel", "avenue", "square"] and eras.here == "" and inland <= 0.0:
 		_draw_boats(pal, y_top, span_h)
 
 	strip(ROAD_LEFT, ROAD_W, pal["road"], wb)
@@ -3087,6 +3127,10 @@ func _draw_environment(pal: Dictionary) -> void:
 		_on_bend(iy)
 		var sc := float(item["scale"])
 		var ix := ROAD_LEFT - 14.0 - float(item["offset"])
+		if bool(item.get("right", false)):
+			ix = ROAD_RIGHT + 14.0 + minf(float(item["offset"]), 50.0 + _ox())
+			if signs.near(iy):
+				continue
 		var kind := str(item["kind"])
 		match kind:
 			"palm", "palm_small":
@@ -3164,7 +3208,7 @@ func _draw_boats(pal: Dictionary, y_top: float, span_h: float) -> void:
 
 # Three gulls gliding along the beach, away from the road so they never hide anything.
 func _draw_gulls() -> void:
-	if _is_dark() or scenery.land(_style()) in ["grid", "tunnel"] or eras.here != "":
+	if _is_dark() or scenery.land(_style()) in ["grid", "tunnel"] or eras.here != "" or passage.inland() > 0.0:
 		return
 	var wb := _world_bounds()
 	var y := fmod(coast_phase * 0.6 + 900.0, 3100.0) + wb.position.y - 80.0
@@ -3937,24 +3981,25 @@ func _draw_boss_intro_modal() -> void:
 func _draw_story() -> void:
 	if duel.versus or takedown_banner_timer > 0.0 or level_rules.is_empty() or state == State.TITLE or state == State.MAP or state == State.LOBBY or state == State.SCENE:
 		return
-	if run_time < PLACE_TIME and leg == 0:
-		var show := clampf(run_time / 0.25, 0.0, 1.0) * clampf((PLACE_TIME - run_time) / 0.4, 0.0, 1.0)
+	var told := run_time - place_from # starts over when you turn off
+	if told < PLACE_TIME and leg == 0:
+		var show := clampf(told / 0.25, 0.0, 1.0) * clampf((PLACE_TIME - told) / 0.4, 0.0, 1.0)
 		var y := _hud_h() + 74.0
 		_say(Vector2(30.0, y), str(_road()["place"]), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 36, Color(CREAM, show), true)
 		_say(Vector2(30.0, y + 32.0), str(_road()["country"]), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(SUN, show), true)
 		return
-	if endless or run_time > STORY_TIME or run_time < PLACE_TIME:
+	if endless or told > STORY_TIME or told < PLACE_TIME:
 		return
 	var lines: Array = level_rules.get("story", [])
-	var typed := int((run_time - PLACE_TIME) * 26.0)
-	var a := clampf((STORY_TIME - run_time) / 0.5, 0.0, 1.0)
+	var typed := int((told - PLACE_TIME) * 26.0)
+	var a := clampf((STORY_TIME - told) / 0.5, 0.0, 1.0)
 	for i in lines.size():
 		var line := str(lines[i])
 		if typed > 0:
 			_say(Vector2(30.0, _hud_h() + 60.0 + 30.0 * float(i)), line.left(typed), HORIZONTAL_ALIGNMENT_CENTER, W - 60.0, 20, Color(CREAM if i == 0 else SUN, a), true)
 		typed -= line.length() + 6
 	if level_rules.has("goal"):
-		_draw_goal(Vector2(W * 0.5, _hud_h() + 62.0 + 34.0 * float(lines.size())), level_rules["goal"], 26, Color(CREAM, a * clampf((run_time - PLACE_TIME) / 0.3, 0.0, 1.0)), true)
+		_draw_goal(Vector2(W * 0.5, _hud_h() + 62.0 + 34.0 * float(lines.size())), level_rules["goal"], 26, Color(CREAM, a * clampf((told - PLACE_TIME) / 0.3, 0.0, 1.0)), true)
 
 # The goal of a road without words: a star, a stopwatch or a heart, and a number.
 func _draw_goal(c: Vector2, goal: Dictionary, size: int, col: Color, edge := false) -> void:
@@ -4337,7 +4382,15 @@ func _draw_flight(from: Vector2, to: Vector2, ready: bool) -> void:
 		draw_line(o + Vector2(-10.0, -5.0), o + Vector2(-10.0, 5.0), part[0], 3.0)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+func _open_map(which := 0) -> void:
+	state = State.MAP
+	map_season = clampi(which if which > 0 else GameData.season(level), 1, GameData.SEASONS.size())
+
 func _draw_map() -> void:
+	map_season = clampi(map_season, 1, GameData.SEASONS.size())
+	var stops := GameData.roads_of(map_season, false)
+	var trips := GameData.roads_of(map_season, true)
+	var here: Array[int] = stops + trips
 	var cy := _vp().y * 0.5
 	var sea := Color("#1d6f8c")
 	draw_rect(_full_rect(), sea)
@@ -4356,25 +4409,36 @@ func _draw_map() -> void:
 	draw_colored_polygon(_map_shape(GameData.LAKE), Color("#3fa3ad"))
 
 	var total := 0
-	for i in GameData.road_count():
+	for i in here:
 		total += save.level_stars(i)
-	_say(Vector2(0.0, cy - 332.0), str(GameData.SEASON["name"]), HORIZONTAL_ALIGNMENT_CENTER, W, 42, SUN, true)
-	_say(Vector2(0.0, cy - 302.0), "SEASON %d" % int(GameData.SEASON["number"]), HORIZONTAL_ALIGNMENT_CENTER, W, 16, CREAM, true)
+	_say(Vector2(0.0, cy - 332.0), str(GameData.SEASONS[map_season - 1]), HORIZONTAL_ALIGNMENT_CENTER, W, 42, SUN, true)
+	_say(Vector2(0.0, cy - 302.0), "SEASON %d" % map_season, HORIZONTAL_ALIGNMENT_CENTER, W, 16, CREAM, true)
+	for go in 2:
+		var to := map_season - 1 + 2 * go
+		if to < 1 or to > GameData.SEASONS.size():
+			continue
+		var c := Vector2(46.0 if go == 0 else W - 46.0, cy - 338.0)
+		tap_buttons["season_prev" if go == 0 else "season_next"] = Rect2(c - Vector2(34.0, 30.0), Vector2(68.0, 60.0))
+		var d := -1.0 if go == 0 else 1.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2(17.0 * d, 0.0), c + Vector2(-13.0 * d, -22.0), c + Vector2(-13.0 * d, 22.0)]), INK)
+		draw_colored_polygon(PackedVector2Array([c + Vector2(11.0 * d, 0.0), c + Vector2(-9.0 * d, -15.0), c + Vector2(-9.0 * d, 15.0)]), CREAM)
 
 	# The road: asphalt as far as you have come, dots where it goes next
-	for i in GameData.LEVELS.size() - 1:
+	for k_stop in stops.size() - 1:
+		var i := stops[k_stop]
+		var on := stops[k_stop + 1]
 		var way := PackedVector2Array([_level_spot(i)])
 		for bend: Vector2 in GameData.BENDS.get(i, []):
 			way.append(_map_spot(bend))
-		way.append(_level_spot(i + 1))
-		if save.level_open(i + 1):
+		way.append(_level_spot(on))
+		if save.level_open(on):
 			draw_polyline(way, CREAM, 11.0)
 			draw_polyline(way, Color("#4a5163"), 7.0)
 		else:
 			for k in range(1, way.size()):
 				draw_dashed_line(way[k - 1], way[k], Color(INK, 0.55), 4.0, 6.0)
 
-	for i in range(GameData.LEVELS.size(), GameData.road_count()): # side trips: a dirt track inland
+	for i in trips: # side trips: a dirt track inland
 		var from := _level_spot(int(GameData.road(i)["from"]))
 		if GameData.road(i).has("fly"): # over the ocean, by plane
 			_draw_flight(from, _level_spot(i), save.level_open(i))
@@ -4384,7 +4448,7 @@ func _draw_map() -> void:
 		else:
 			draw_dashed_line(from, _level_spot(i), Color(INK, 0.4), 3.0, 6.0)
 
-	for i in GameData.road_count():
+	for i in here:
 		var p := _level_spot(i)
 		var trip := GameData.is_trip(i)
 		if not save.level_open(i):
@@ -4410,7 +4474,7 @@ func _draw_map() -> void:
 	_say(Vector2(16.0, cy + 112.0), str(lv["place"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 22, CREAM, true)
 	_say(Vector2(16.0, cy + 134.0), str(lv["country"]), HORIZONTAL_ALIGNMENT_LEFT, 190.0, 15, CREAM, true)
 	_draw_star(26.0, cy + 160.0, 10.0, true)
-	_say(Vector2(44.0, cy + 167.0), "%d/%d" % [total, GameData.road_count() * 3], HORIZONTAL_ALIGNMENT_LEFT, 150.0, 18, CREAM, true)
+	_say(Vector2(44.0, cy + 167.0), "%d/%d" % [total, here.size() * 3], HORIZONTAL_ALIGNMENT_LEFT, 150.0, 18, CREAM, true)
 	_draw_goal(Vector2(W * 0.5 + 14.0, cy + 280.0), lv["goal"], 22, CREAM, true)
 	_draw_medal(Vector2(W * 0.5 - 98.0, cy + 280.0), 11.0, save.has_medal(level))
 	_draw_button("title", Rect2(56.0, cy + 318.0, 150.0, 70.0), "BACK", INK_SOFT, CREAM, INK, 22)

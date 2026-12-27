@@ -58,6 +58,7 @@ func _initialize() -> void:
 		"folk": test_folk()
 		"legends": test_legends()
 		"trips": test_trips()
+		"seasons": test_seasons()
 		"signs": await test_signs()
 		"eras": test_eras()
 		"gift": await test_gift()
@@ -2764,13 +2765,13 @@ func test_scenes() -> void:
 	var all: Dictionary = load("res://scripts/scenes.gd").SCENES
 	for lv in GD.LEVELS.size():
 		ok(all.has(lv) == (lv % 3 == 2), "road %d %s a scene" % [lv + 1, "has" if all.has(lv) else "has no"])
-		if not all.has(lv):
-			continue
+	for lv: int in all:
+		ok(lv < GD.road_count() and not GD.is_trip(lv), "scenes belong to the coast road")
 		for page: Array in all[lv]["pages"]:
 			ok(page.size() == 2 and str(page[0]).length() <= 31 and str(page[1]).length() <= 31, "fits: " + str(page))
 		for way: String in ["tap", "skip", "back", "keys", "wild"]:
 			var m := game(4)
-			m.save.data["levels"] = "3".repeat(12)
+			m.save.data["levels"] = "3".repeat(maxi(12, lv))
 			m.save.data["scenes"] = ""
 			m._pick_level(lv)
 			m._start_run(4)
@@ -2808,9 +2809,9 @@ func test_scenes() -> void:
 							m._after_scene()
 				if m.state == m.State.SCENE:
 					steps(m, 0.1)
-			var last := lv + 1 == GD.LEVELS.size()
+			var last := GD.beside(lv, 1) < 0
 			ok(n <= 8 and m.state == (m.State.MAP if last else m.State.PLAYING if m.state == m.State.PLAYING else m.State.COUNTDOWN), "scene %d ends by %s after %d" % [lv + 1, way, n])
-			ok(m.level == mini(lv + 1, GD.LEVELS.size() - 1), "and goes to the next road")
+			ok(m.level == (lv if last else lv + 1) and (not last or m.map_season == mini(GD.season(lv) + 1, GD.SEASONS.size())), "and goes to the next road, or shows the next season")
 			m._pick_level(lv)
 			ok(not m.scenes.due(lv), "it plays once")
 			done(m)
@@ -3127,6 +3128,136 @@ func test_legends() -> void:
 			done(m)
 
 # Side trips: opened by a stop, with their own stars, and the coast road goes on as before.
+func test_seasons() -> void:
+	var m := game(3)
+	var s: Object = m.save
+	var tags := ""
+	var looks := {}
+	var tunes := {}
+	for which in range(1, GD.SEASONS.size() + 1):
+		var stops := GD.roads_of(which, false)
+		ok(stops.size() >= 8 and not GD.roads_of(which, true).is_empty(), "season %d has stops and side trips" % which)
+		for k in stops.size():
+			var i := stops[k]
+			var road := GD.road(i)
+			ok(GD.road_tag(i) == str(k + 1), "stops are counted in their season")
+			ok(GD.beside(i, 1) == (stops[k + 1] if k + 1 < stops.size() else -1), "one after the other")
+			if which == 1:
+				continue
+			# A season opens when the one before it is done, and not earlier
+			var before: int = stops[k - 1] if k > 0 else GD.roads_of(which - 1, false)[-1]
+			s.data["levels"] = "3".repeat(before)
+			ok(not s.level_open(i), "%s is closed at first" % road["name"])
+			s.data["levels"] = "3".repeat(before) + "1"
+			ok(s.level_open(i), "%s opens after the road before it" % road["name"])
+			ok(road["goal"].size() == 1 and str(road["place"]).length() <= 14 and str(road["country"]).length() in range(4, 20), "%s is complete" % road["name"])
+			ok(GD.BOSSES.has(road["who"]), "%s has a boss" % road["name"])
+			ok(not looks.has(road["look"]), "%s has its own look" % road["name"])
+			looks[road["look"]] = true
+			for j in k:
+				var apart: Vector2 = (m._level_spot(i) - m._level_spot(stops[j])).abs()
+				ok(maxf(apart.x, apart.y) >= 44.0, "%s is far enough from stop %d for a thumb (%s)" % [road["name"], j + 1, apart])
+			s.data["levels"] = "3".repeat(i + 1)
+			m._pick_level(i)
+			m._start_run(3)
+			ok(m.level == i and m.style_mode == road["look"] and is_equal_approx(m.stage_len, road["length"]), "it is itself")
+			tunes[m.tune()] = true
+			m.distance = m.stage_len
+			ok(absf(m.bend_at(300.0)) < 0.01, "%s finishes straight" % road["name"])
+			m._go_home()
+	ok(tunes.has("MEDINA") and tunes.has("KORA"), "the music follows the coast: %s" % [tunes.keys()])
+	# An old save of twelve stops, five trips: nothing moves, and season 2 is waiting
+	s.data["levels"] = "33333333333331203"
+	ok(s.level_stars(12) == 3 and s.level_stars(13) == 1 and s.level_stars(14) == 2 and s.level_stars(17) == 0 and s.level_open(18) and not s.level_open(19), "old stars stay where they were")
+	m._pick_level(11)
+	ok(m._next_stop() == -1 and m._beside(1) == 18, "the arrow goes on into season 2")
+	m._pick_level(18)
+	ok(m._beside(-1) == 11, "and back")
+	s.data["levels"] = "3".repeat(11)
+	m._pick_level(10)
+	m._pick_level(11)
+	ok(m._beside(1) == -1, "but not before season 1 is done")
+	# The map: turn the page, never past the last
+	m._open_map()
+	ok(m.map_season == 1, "the map opens where you are")
+	for id: String in ["season_next", "season_next", "season_next", "season_prev", "season_prev", "season_prev", "season_next"]:
+		m.tap_buttons = {id: Rect2(0.0, 0.0, 540.0, 960.0)}
+		m._handle_ui_tap(Vector2(270.0 + m._ox(), 300.0))
+		ok(m.state == m.State.MAP and m.map_season in range(1, GD.SEASONS.size() + 1), "page %d" % m.map_season)
+		m.queue_redraw()
+	ok(m.map_season == 2, "season 2")
+	done(m)
+
+	# The turn-off to the Kalahari
+	for way: String in ["left", "right", "endless", "duel", "locked"]:
+		m = game(9)
+		m.save.data["levels"] = "3".repeat(5 if way == "locked" else 12)
+		m._pick_level(5)
+		m._start_run(9, way == "duel", way == "endless")
+		var worst := 0.0
+		var seen := false
+		var old: float = m.bend_at(300.0)
+		for i in 60 * 45:
+			if m.state in [m.State.COUNTDOWN, m.State.BOSS_INTRO]:
+				m.state = m.State.PLAYING
+			if m.state != m.State.PLAYING or m.distance > 2600.0:
+				break
+			m.hearts = 5.0
+			m.energy = 90.0
+			m.invuln_timer = 1.0
+			steer(m, 0 if way == "left" else 3)
+			m._process(DT)
+			seen = seen or is_finite(m.passage.sign_y)
+			worst = maxf(worst, absf(m.bend_at(300.0) - old))
+			old = m.bend_at(300.0)
+			var sh: float = m.passage.share()
+			var inl: float = m.passage.inland()
+			if not (sh >= 0.0 and sh <= 1.0 and inl >= 0.0 and inl <= 1.0 and is_finite(m.passage.slid())):
+				ok(false, "the drift stays in its limits")
+				break
+		ok(seen == (way in ["left", "right"]), "%s: the sign %s" % [way, "hangs" if seen else "does not hang"])
+		ok((m.level == 17) == (way == "left"), "%s: road %d" % [way, m.level])
+		ok(m.repairs == 0 and worst < 4.0, "%s: the road never jumps (%.2f)" % [way, worst])
+		done(m)
+	# A whole drive: the sea goes, the sand comes, the dust blows, and it ends in the desert
+	m = game(4)
+	m.save.data["levels"] = "3".repeat(17)
+	m._pick_level(17)
+	m._start_run(4)
+	var last := -1.0
+	var back := 0.0
+	var dusty := 0.0
+	var lands := {}
+	var jump := 0.0
+	var before_col: Color = m.passage.colours()["sand"]
+	for i in 60 * 150:
+		if m.state in [m.State.COUNTDOWN, m.State.BOSS_INTRO]:
+			m.state = m.State.PLAYING
+		if m.state != m.State.PLAYING:
+			break
+		m.hearts = 5.0
+		m.energy = 90.0
+		m.invuln_timer = 1.0
+		m._process(DT)
+		var now: float = m.passage.inland()
+		back = maxf(back, last - now)
+		last = now
+		dusty = maxf(dusty, m.passage.dust())
+		lands[m.style_mode] = true
+		var col: Color = m.passage.colours()["sand"]
+		jump = maxf(jump, absf(col.r - before_col.r) + absf(col.g - before_col.g) + absf(col.b - before_col.b))
+		before_col = col
+	ok(lands.size() == 4 and last > 0.99 and back < 0.001, "the sea falls back and does not return (%s, %.2f)" % [lands.keys(), last])
+	ok(dusty > 0.9 and jump < 0.03, "dust, and no jump of colour (%.3f)" % jump)
+	# Nonsense is mended
+	for junk: Array in [["NOWHERE", 100.0], ["VECTOR", INF], ["VECTOR", NAN], ["VECTOR", 1e9]]:
+		m.passage.from = junk[0]
+		m.passage.at = junk[1]
+		m.passage.sign_y = NAN
+		m.passage.mend()
+		ok(m.passage.from == "" and not is_nan(m.passage.sign_y) and m.passage.share() == 1.0, "mended %s" % [junk])
+	done(m)
+
 func test_trips() -> void:
 	var first: int = GD.LEVELS.size()
 	if shard > 0: # can each one be finished, and is its goal fair?
@@ -3141,9 +3272,10 @@ func test_trips() -> void:
 		var bumps := 0
 		for run in 16:
 			var m := game(run, "pony_gt" if run % 2 else "volt_hatch")
-			m.save.data["levels"] = "3".repeat(first)
+			m.save.data["levels"] = "3".repeat(i)
 			m._pick_level(i)
 			m._start_run(i * 50 + run)
+			ok(m.level == i, "the right road")
 			var r := RandomNumberGenerator.new()
 			r.seed = run
 			var lane := 1
@@ -3180,15 +3312,17 @@ func test_trips() -> void:
 	var s: Object = m.save
 	s.data["levels"] = "3".repeat(first)
 	for i in range(first, GD.road_count()):
+		if not GD.is_trip(i): # a stop of a later season, see test_seasons
+			continue
 		var road: Dictionary = GD.road(i)
 		var from := int(road["from"])
 		s.data["levels"] = "3".repeat(from)
 		ok(not s.level_open(i), "%s is closed at first" % road["name"])
 		s.data["levels"] = "3".repeat(from) + "1"
-		ok(s.level_open(i) and s.level_open(from + 1), "%s opens after stop %d" % [road["name"], from + 1])
+		ok(s.level_open(i) and (GD.beside(from, 1) < 0 or s.level_open(GD.beside(from, 1))), "%s opens after stop %d" % [road["name"], from + 1])
 		var before: String = s.data["levels"]
 		s.set_level_stars(i, 2)
-		ok(s.level_stars(i) == 2 and (s.data["levels"] as String).begins_with(before) and (from + 2 >= first or not s.level_open(from + 2)), "its stars leave the coast alone")
+		ok(s.level_stars(i) == 2 and (s.data["levels"] as String).begins_with(before) and (GD.beside(from + 1, 1) < 0 or not s.level_open(GD.beside(from + 1, 1))), "its stars leave the coast alone")
 		ok(GD.STYLES.has(road["look"]) and road["goal"].size() == 1 and str(road["place"]).length() <= 14 and str(road["country"]).length() in range(4, 20), "%s is complete" % road["name"])
 		for land: String in road.get("lands", []):
 			ok(GD.STYLES.has(land), "land " + land)
@@ -3199,10 +3333,12 @@ func test_trips() -> void:
 			ok(road["lands"][0] == road["look"] and m.style_mode == road["lands"][-1], "%s goes from land to land" % road["name"])
 			m._go_home()
 		for j in i:
+			if GD.season(j) != GD.season(i): # another page of the map
+				continue
 			var apart: Vector2 = (m._level_spot(i) - m._level_spot(j)).abs()
 			ok(maxf(apart.x, apart.y) >= 44.0, "%s is far enough from road %d for a thumb (%s)" % [road["name"], j + 1, apart])
 		# Won: the result offers the map, and the arrows lead back to the coast
-		s.data["levels"] = "3".repeat(first)
+		s.data["levels"] = "3".repeat(maxi(first, i))
 		m._pick_level(i)
 		ok(m.level == i, "picked")
 		m._start_run(3)
@@ -3216,10 +3352,9 @@ func test_trips() -> void:
 		m._pick_level(m._beside(-1))
 		ok(m.level == from, "back goes to the stop it came from")
 		m._pick_level(i)
-		m._pick_level(m._beside(1))
-		ok(m.level == from + 1, "on goes to the stop after it")
+		ok(m._beside(1) == GD.beside(from, 1), "on goes to the stop after it")
 		m._pick_level(from)
-		s.data["levels"] = "3".repeat(first)
+		s.data["levels"] = "3".repeat(maxi(first, i))
 		ok(m._new_trip() == i, "the result card tells you about it")
 		s.set_level_stars(i, 1)
 		ok(m._new_trip() == -1, "until you have driven it")
@@ -3473,7 +3608,7 @@ func test_eras() -> void:
 func test_signs() -> void:
 	var m := game()
 	var S = m.signs
-	ok(S.ads.size() == 34, "all ads are in the pack, got %d" % S.ads.size())
+	ok(S.ads.size() == 43, "all ads are in the pack, got %d" % S.ads.size())
 	for ad: Dictionary in S.ads:
 		ok(ad["pic"] != null, "%s has its picture" % ad["id"])
 	for kind: String in S.SIZES:
@@ -3492,7 +3627,7 @@ func test_signs() -> void:
 		for k in 20:
 			var ad: Dictionary = S._draw_one(["board"] as Array[String])
 			home += 1 if land in ad["in"] else 0
-			ok(land in ad["in"] or (ad["in"].is_empty() and not land in ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "DJIBOUTI", "EGYPT", "ZAMBIA"]), "%s may hang in %s" % [ad["id"], land])
+			ok(land in ad["in"] or (ad["in"].is_empty() and not land in ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "DJIBOUTI", "EGYPT", "ZAMBIA", "BOTSWANA", "LIBYA", "TUNISIA", "ALGERIA", "MOROCCO", "SENEGAL"]), "%s may hang in %s" % [ad["id"], land])
 		ok(home == 20 or home == 0, "%s: all or none from here" % land)
 	m.level = 0
 

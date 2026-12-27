@@ -32,6 +32,18 @@ const SCENES := {
 		["JR BEAT 12 BOSSES TO SAVE HER.", "SHE HAD ESCAPED ON TUESDAY."],
 		["MISS D: VIA THE COAST? REALLY?", "JR: IT WAS SCENIC."],
 		["MISS D: GET IN. I AM DRIVING.", "TO BE CONTINUED. FASTER."]]},
+	20: {"id": "cafe", "ad": "BOGUS", "pages": [
+		["JR: WHERE DID THE HORIZON GO?", "MISS D: EDISUN BOUGHT IT."],
+		["IT COSTS 9.99 A MONTH NOW.", "THE FIRST SUNSET IS FREE."],
+		["JR: NOBODY OWNS A SUNSET.", "MISS D: DRIVE. I WILL SUE."]]},
+	23: {"id": "goats", "ad": "INSULTEA", "pages": [
+		["THE GOATS SAW EVERYTHING.", "THEY WERE UP THE TREE."],
+		["JR: WHICH WAY DID HE GO?", "GOAT: I WANT A LAWYER."],
+		["MISS D: I AM A LAWYER.", "GOAT: SOUTH. VERY RUDE MAN."]]},
+	25: {"id": "island", "ad": "KEY RAIN", "pages": [
+		["JR PUT THE HORIZON BACK.", "IT FITTED THE FIRST TIME."],
+		["THE ISLAND OVER THERE IS GOREE.", "THEY STOPPED, AND REMEMBERED."],
+		["MISS D: THE COAST GOES ON.", "JR: THEN SO DO WE."]]},
 }
 
 const INKS := {"H": Color("#241a1f"), "S": Color("#8d5a3b"), "E": Color("#1a2340"), "W": Color("#fff3d6"), "R": Color("#d8343f"), "Y": Color("#ffc94d"),
@@ -122,6 +134,9 @@ func draw() -> void:
 		"home": _home(pic)
 		"city": _city(pic)
 		"tower": _tower(pic)
+		"cafe": _cafe(pic)
+		"goats": _goats(pic)
+		"island": _shore(pic)
 	# Everything outside the picture is dark, so nothing spills over
 	m.draw_rect(Rect2(full.position, Vector2(full.size.x, pic.position.y - full.position.y)), INK)
 	m.draw_rect(Rect2(full.position.x, pic.end.y, full.size.x, full.end.y - pic.end.y), INK)
@@ -369,3 +384,136 @@ func _tower(pic: Rect2) -> void:
 		_car(400.0, ground + 52.0)
 	else:
 		_car(x, ground + 52.0)
+
+func _sea(pic: Rect2, from: float, deep: float, col: Color, light: Color) -> void:
+	m.draw_rect(Rect2(pic.position.x, from, pic.size.x, deep), col)
+	for k in 14:
+		m.draw_rect(Rect2(pic.position.x + fposmod(float(k) * 97.0 + sin(age * 0.7 + float(k)) * 8.0, pic.size.x), from + 9.0 + float(k % 5) * deep * 0.17, 26.0, 3.0), light)
+
+# 5. A terrace above a blue and white village. Where the horizon was, there is a price tag.
+func _cafe(pic: Rect2) -> void:
+	var y := pic.position.y
+	var ground := pic.end.y - 70.0
+	_bands(pic, [Color("#6fbfe6"), Color("#96d3ec"), Color("#bfe6ee"), Color("#ffe9c4")], 250.0)
+	_sea(pic, y + 240.0, 90.0, Color("#1f86c0"), Color(CREAM, 0.6))
+	var gap := Rect2(262.0, y + 206.0, 200.0, 66.0) # a piece has been cut out and taken away
+	m.draw_rect(gap, Color("#f3f0ea"))
+	for k in 13:
+		m.draw_rect(Rect2(gap.position.x + 16.0 * float(k), gap.position.y - 2.0, 8.0, 4.0), INK)
+		m.draw_rect(Rect2(gap.position.x + 16.0 * float(k), gap.end.y - 2.0, 8.0, 4.0), INK)
+	var sway := sin(age * 1.6) * 3.0
+	m.draw_line(Vector2(305.0, y + 206.0), Vector2(305.0 + sway, y + 224.0), INK, 3.0)
+	m._pixel_box(Rect2(258.0 + sway, y + 222.0, 94.0, 34.0), SUN, INK, 3.0)
+	m._say(Vector2(262.0 + sway, y + 246.0), "SOLD" if page == 0 else "9.99" if page == 1 else "OURS", HORIZONTAL_ALIGNMENT_CENTER, 86.0, 18, INK if page < 2 else CORAL)
+	m._pixel_box(Rect2(-14.0, y + 70.0, 196.0, 330.0), Color("#fffaf0"), INK) # the cafe
+	m.draw_circle(Vector2(84.0, y + 70.0), 54.0, INK)
+	m.draw_circle(Vector2(84.0, y + 70.0), 50.0, Color("#fffaf0"))
+	m.draw_rect(Rect2(-10.0, y + 74.0, 188.0, 60.0), Color("#fffaf0"))
+	for x: float in [18.0, 112.0]: # studded shutters
+		m._pixel_box(Rect2(x, y + 128.0, 46.0, 62.0), Color("#2f7fc4"), INK, 3.0)
+		m.draw_rect(Rect2(x + 21.0, y + 131.0, 4.0, 56.0), INK)
+	m._pixel_box(Rect2(56.0, y + 226.0, 66.0, 118.0), Color("#2f7fc4"), INK, 4.0)
+	for k in 12:
+		m.draw_rect(Rect2(68.0 + 18.0 * float(k % 3), y + 242.0 + 22.0 * float(k / 3), 4.0, 4.0), SUN)
+	for k in 9: # a bush in flower over the wall
+		m.draw_circle(Vector2(168.0 + 9.0 * float(k % 4), y + 96.0 + 13.0 * float(k)), 13.0, Color("#d8478c") if k % 3 else Color("#3f7a45"))
+	m.draw_rect(Rect2(pic.position.x, ground - 26.0, pic.size.x, 100.0), Color("#e8dcc6"))
+	m.draw_rect(Rect2(pic.position.x, ground - 40.0, pic.size.x, 16.0), Color("#fffaf0"))
+	m.draw_rect(Rect2(pic.position.x, ground - 26.0, pic.size.x, 4.0), INK)
+	m.draw_rect(Rect2(392.0, ground - 40.0, 8.0, 64.0), INK) # the table
+	m._pixel_box(Rect2(336.0, ground - 54.0, 122.0, 14.0), Color("#2f7fc4"), INK, 3.0)
+	_show(Vector2(397.0, ground - 54.0), 100.0)
+	_sign(Rect2(340.0, ground - 36.0, 114.0, 30.0), CREAM, Color("#2f6fc4"), 14)
+	_person(JR, 218.0, ground + 34.0)
+	_person(MISS_D, 466.0, ground + 34.0, true)
+
+# 6. The witnesses.
+func _goats(pic: Rect2) -> void:
+	var y := pic.position.y
+	var ground := pic.end.y - 70.0
+	_bands(pic, [Color("#7cc4e4"), Color("#a8d8e6"), Color("#f7dfae"), Color("#f5c68a")], 280.0)
+	_sea(pic, y + 262.0, 46.0, Color("#2f84a4"), Color(CREAM, 0.6))
+	m.draw_rect(Rect2(pic.position.x, y + 304.0, pic.size.x, 200.0), Color("#d9b27a"))
+	m.draw_rect(Rect2(pic.position.x, ground + 14.0, pic.size.x, 80.0), Color("#4a5163"))
+	for side: float in [-1.0, 1.0]: # an old thorny trunk
+		m.draw_line(Vector2(158.0, ground - 6.0), Vector2(158.0 + side * 52.0, y + 180.0), INK, 24.0)
+		m.draw_line(Vector2(158.0, ground - 8.0), Vector2(158.0 + side * 52.0, y + 180.0), Color("#8a6446"), 16.0)
+	for b: Vector3 in [Vector3(70, 150, 52), Vector3(248, 150, 52), Vector3(112, 98, 52), Vector3(208, 98, 54), Vector3(160, 148, 56)]:
+		m.draw_circle(Vector2(b.x, y + b.y), b.z + 4.0, INK)
+	for b: Vector3 in [Vector3(70, 150, 52), Vector3(248, 150, 52), Vector3(112, 98, 52), Vector3(208, 98, 54), Vector3(160, 148, 56)]:
+		m.draw_circle(Vector2(b.x, y + b.y), b.z, Color("#5d7237"))
+	for b: Vector3 in [Vector3(64, 138, 34), Vector3(240, 136, 34), Vector3(108, 84, 34), Vector3(204, 82, 34)]:
+		m.draw_circle(Vector2(b.x, y + b.y), b.z, Color("#8fa350"))
+	var hides: Array[Color] = [CREAM, Color("#7a5038"), Color("#e0a05a"), Color("#55474a")]
+	var spots: Array[Vector2] = [Vector2(32, 116), Vector2(112, 42), Vector2(204, 62), Vector2(232, 146)]
+	for k in 4:
+		var talks := page > 0 and k == 2 and t * PACE < float(_letters()) and fmod(age, 0.3) < 0.15
+		_goat(Vector2(spots[k].x, y + spots[k].y - (2.0 if fmod(age + float(k) * 0.4, 1.6) < 0.8 else 0.0)), hides[k], talks)
+	m._pixel_box(Rect2(392.0, ground - 116.0, 130.0, 128.0), Color("#a4502f"), INK) # a tea stall
+	_show(Vector2(457.0, ground - 40.0), 74.0)
+	_sign(Rect2(398.0, ground - 36.0, 118.0, 34.0), CREAM, Color("#2f7a45"), 14)
+	for k in 6:
+		m.draw_rect(Rect2(384.0 + 24.4 * float(k), ground - 132.0, 24.4, 24.0), Color("#2f9e6e") if k % 2 else CREAM)
+	m.draw_rect(Rect2(384.0, ground - 135.0, 146.0, 4.0), INK)
+	_person(JR, 268.0 if page < 2 else 236.0, ground + 40.0, true)
+	if page == 2:
+		_person(MISS_D, 314.0, ground + 42.0, true)
+
+func _goat(at: Vector2, hide: Color, talks: bool) -> void:
+	for x: float in [2.0, 12.0, 32.0, 42.0]:
+		m.draw_rect(Rect2(at.x + x, at.y + 24.0, 5.0, 16.0), INK)
+	m.draw_rect(Rect2(at.x - 3.0, at.y + 1.0, 54.0, 28.0), INK)
+	m.draw_rect(Rect2(at.x, at.y + 4.0, 48.0, 22.0), hide)
+	m.draw_rect(Rect2(at.x + 39.0, at.y - 19.0, 28.0, 28.0), INK)
+	m.draw_rect(Rect2(at.x + 42.0, at.y - 16.0, 22.0, 22.0), hide)
+	m.draw_rect(Rect2(at.x + 56.0, at.y - 10.0, 4.0, 6.0), INK)
+	for x: float in [44.0, 52.0]:
+		m.draw_line(Vector2(at.x + x, at.y - 18.0), Vector2(at.x + x - 7.0, at.y - 31.0), INK, 4.0)
+	m.draw_rect(Rect2(at.x + 54.0, at.y + 5.0, 7.0, 10.0), INK) # the beard
+	if talks:
+		m.draw_rect(Rect2(at.x + 58.0, at.y - 1.0, 9.0, 6.0), Color("#c23b4a"))
+
+# The same person looking away from us: hair, and a plain back.
+func _behind(rows: Array[String], coat: String) -> Array[String]:
+	var out: Array[String] = []
+	for r in rows.size():
+		var row := rows[r]
+		if r < 7:
+			for c: String in ["S", "E", "K", "W", "O"]:
+				row = row.replace(c, "H")
+		elif r < 13:
+			row = row.replace("W", coat).replace("Y", coat)
+		out.append(row)
+	return out
+
+# 7. The far west. The sunset is back, and the island lies across the water. Quiet on purpose.
+func _shore(pic: Rect2) -> void:
+	var y := pic.position.y
+	var ground := pic.end.y - 70.0
+	_bands(pic, [Color("#4a3f78"), Color("#8a4f86"), Color("#d4687a"), Color("#f79a62"), Color("#ffd07a")], 244.0)
+	var low := 214.0 if page > 0 else 214.0 - 40.0 * maxf(0.0, 1.0 - t * 0.6)
+	m.draw_circle(Vector2(392.0, y + low), 52.0, Color("#fff0b8"))
+	_sea(pic, y + 240.0, 100.0, Color("#3a5f92"), Color("#ffcf8a", 0.75))
+	for k in 5:
+		m.draw_rect(Rect2(366.0 - 5.0 * float(k) + sin(age + float(k)) * 5.0, y + 248.0 + 15.0 * float(k), 52.0 + 10.0 * float(k), 4.0), Color("#fff0b8", 0.8))
+	m.draw_rect(Rect2(66.0, y + 228.0, 196.0, 16.0), Color("#4b4244")) # the island: the round fort, old houses, palms
+	m.draw_rect(Rect2(74.0, y + 200.0, 52.0, 32.0), Color("#8a5a4c"))
+	m.draw_rect(Rect2(74.0, y + 196.0, 52.0, 6.0), Color("#b57a5e"))
+	for k in 5:
+		var tall := 22.0 + 7.0 * float((k * 2) % 3)
+		m.draw_rect(Rect2(134.0 + 23.0 * float(k), y + 230.0 - tall, 21.0, tall), [Color("#c97a54"), Color("#b5594c"), Color("#d99a62"), Color("#a8505a"), Color("#c98a5c")][k])
+		m.draw_rect(Rect2(142.0 + 23.0 * float(k), y + 238.0 - tall, 5.0, 7.0), Color("#ffdf9a"))
+	for x: float in [130.0, 204.0, 254.0]:
+		m.draw_line(Vector2(x, y + 230.0), Vector2(x + 3.0, y + 190.0), INK, 3.0)
+		for k in 5:
+			m.draw_line(Vector2(x + 3.0, y + 190.0), Vector2(x + 3.0, y + 190.0) + Vector2.from_angle(-2.9 + 0.65 * float(k)) * 15.0 + Vector2(0.0, 4.0), INK, 3.0)
+	m.draw_rect(Rect2(pic.position.x, y + 326.0, pic.size.x, 170.0), Color("#c98f62"))
+	m.draw_rect(Rect2(pic.position.x, ground + 26.0, pic.size.x, 80.0), Color("#4a5163"))
+	if page != 1: # nothing for sale while they look at the island
+		m._pixel_box(Rect2(26.0, ground - 88.0, 122.0, 96.0), Color("#34508a"), INK)
+		_show(Vector2(87.0, ground - 22.0), 62.0)
+		_sign(Rect2(32.0, ground - 22.0, 110.0, 26.0), CREAM, Color("#34508a"), 13)
+	_person(JR if page != 1 else _behind(JR, "R"), 210.0, ground + 34.0)
+	_person(MISS_D if page != 1 else _behind(MISS_D, "P"), 288.0, ground + 34.0, true)
+	if page != 1:
+		_car(372.0, ground + 54.0)

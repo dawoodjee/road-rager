@@ -199,7 +199,13 @@ func level_stars(i: int) -> int:
 func level_open(i: int) -> bool:
 	if GameData.is_trip(i): # a side trip: the stop it starts from is done
 		return i < GameData.road_count() and level_stars(int(GameData.road(i)["from"])) > 0
-	return i <= 0 or level_stars(i - 1) > 0 or level_stars(i) > 0
+	if i <= 0 or level_stars(i) > 0:
+		return true
+	var before := GameData.beside(i, -1)
+	if before < 0: # the first stop of a season: the last one of the season before is done
+		var row := GameData.roads_of(GameData.season(i) - 1, false)
+		before = row[-1] if not row.is_empty() else -1
+	return level_stars(before) > 0
 
 func set_level_stars(i: int, count: int) -> void:
 	var all := ""
