@@ -59,6 +59,7 @@ func _initialize() -> void:
 		"legends": test_legends()
 		"trips": test_trips()
 		"seasons": test_seasons()
+		"account": await test_account()
 		"signs": await test_signs()
 		"eras": test_eras()
 		"gift": await test_gift()
@@ -3128,6 +3129,213 @@ func test_legends() -> void:
 			done(m)
 
 # Side trips: opened by a stop, with their own stars, and the coast road goes on as before.
+# A pretend server with the same rules as rager/players.py on the website.
+class Cloud:
+	var up := true
+	var signed := {} # link -> account number
+	var keys := {} # key -> account number
+	var kept := {} # account number -> [revision, progress as text]
+	var asked: Array[String] = []
+	var bent: Variant = null # an odd answer to give instead
+	var made := 0
+
+	func answer(what: String, body: Dictionary) -> Array:
+		asked.append(what)
+		if not up:
+			return [0, null]
+		if bent != null:
+			return bent
+		body = JSON.parse_string(JSON.stringify(body)) # over the wire everything is text
+		match what:
+			"collect":
+				var link: String = str(body["secret"]).sha256_text()
+				if not signed.has(link):
+					return [200, {"wait": 1.0}]
+				made += 1
+				var key := str(made).sha256_text()
+				keys[key] = signed[link]
+				signed.erase(link)
+				if not kept.has(keys[key]):
+					kept[keys[key]] = [0, ""]
+				return [200, {"key": key}]
+			"sync":
+				if not keys.has(body["key"]):
+					return [401, {"no": "signed out"}]
+				var row: Array = kept[keys[body["key"]]]
+				if int(body["revision"]) != int(row[0]):
+					return [200, {"revision": float(row[0]), "progress": JSON.parse_string(row[1]) if row[1] != "" else {}}]
+				var text := JSON.stringify(body["progress"], "", true)
+				if text != row[1]:
+					row[0] += 1
+					row[1] = text
+				return [200, {"revision": float(row[0])}]
+			"leave":
+				keys.erase(body["key"])
+			"forget":
+				var who: Variant = keys.get(body["key"])
+				if who == null:
+					return [401, {"no": "signed out"}]
+				kept.erase(who)
+				for k: String in keys.keys():
+					if keys[k] == who:
+						keys.erase(k)
+		return [200, {"ok": 1.0}]
+
+func signed_game(cloud: Cloud, dir: String) -> Node:
+	DirAccess.make_dir_recursive_absolute("user://" + dir)
+	var m := game()
+	m.save = SaveManager.new("user://%s/" % dir)
+	m._go_home()
+	m.account = m.Account.new(m)
+	m.account.wire = cloud.answer
+	m.add_child(m.account)
+	return m
+
+func wait(m: Node, secs: float) -> void:
+	for i in int(secs * 10.0):
+		m.account.step(0.1)
+
+func sign_in(cloud: Cloud, m: Node, who := "ann") -> void:
+	m.account.tap("cloud_in")
+	cloud.signed[m.account.secret.sha256_text()] = who
+	wait(m, 6.0)
+
+func test_account() -> void:
+	var cloud := Cloud.new()
+	var a := signed_game(cloud, "a")
+	var b := signed_game(cloud, "b")
+	wait(a, 30.0)
+	ok(cloud.asked.is_empty(), "who never signs in sends nothing")
+	# Waiting for the page
+	a.account.tap("cloud_open")
+	a.account.tap("cloud_in")
+	ok(a.account.secret.length() == 64 and a.account.code().length() == 4, "a secret, and a code to compare")
+	wait(a, 30.0)
+	ok(a.account.key == "" and cloud.asked.size() in range(4, 10), "it asks now and then (%d)" % cloud.asked.size())
+	a.account.tap("cloud_cancel")
+	var before := cloud.asked.size()
+	wait(a, 30.0)
+	ok(a.account.secret == "" and cloud.asked.size() == before, "cancelled")
+	a.account.tap("cloud_in")
+	wait(a, 610.0)
+	ok(a.account.secret == "", "it gives up after ten minutes")
+	# Two devices, one player
+	a.save.data.merge({"levels": "3120", "medals": "01", "coins": 100, "best_time_ms": 90000, "villains": {"bosses": 4, "rivet_beat": 1}}, true)
+	b.save.data.merge({"levels": "11033", "medals": "1", "coins": 70, "best_time_ms": 80000, "villains": {"bosses": 2, "bye_beat": 2}, "unlocked_cars": ["volt_hatch", "pony_gt", "dolphin"], "effects_volume": 3}, true)
+	sign_in(cloud, a)
+	ok(a.account.key != "" and a.account.secret == "" and int(cloud.kept["ann"][0]) == 1, "signed in and saved")
+	sign_in(cloud, b)
+	ok(b.save.data["levels"] == "31233" and b.save.data["medals"] == "11" and int(b.save.data["coins"]) == 100 and int(b.save.data["best_time_ms"]) == 80000, "the best of both")
+	ok(b.save.data["villains"] == {"bosses": 4, "rivet_beat": 1, "bye_beat": 2} and int(b.save.data["effects_volume"]) == 3, "rivals too, and settings stay on the device")
+	a.save.set_level_stars(5, 2)
+	wait(a, 6.0)
+	ok(a.save.data["levels"] == "312332" and a.save.data["unlocked_cars"].has("dolphin"), "and back again: " + a.save.data["levels"])
+	before = cloud.asked.size()
+	wait(a, 60.0)
+	ok(cloud.asked.size() == before, "nothing new, nothing sent")
+	# Not during a race
+	a._pick_level(0)
+	a._start_run(3)
+	a.state = a.State.PLAYING
+	a.save.set_level_stars(6, 3)
+	wait(a, 60.0)
+	ok(cloud.asked.size() == before, "never during a race")
+	a._go_home()
+	wait(a, 6.0)
+	ok(cloud.asked.size() > before and str(cloud.kept["ann"][1]).contains("3123323"), "but right after it")
+	# No connection
+	cloud.up = false
+	a.save.set_level_stars(7, 1)
+	before = cloud.asked.size()
+	wait(a, 1200.0)
+	ok(a.account.trouble and a.account.key != "" and cloud.asked.size() - before in range(4, 12), "it tries less and less often (%d)" % (cloud.asked.size() - before))
+	cloud.up = true
+	wait(a, 330.0)
+	ok(not a.account.trouble and str(cloud.kept["ann"][1]).contains("31233231"), "and catches up")
+	# The key survives a restart, and the save file has none
+	ok(not FileAccess.get_file_as_string("user://a/save.json").contains(a.account.key), "no key in the save")
+	var again = a.Account.new(a)
+	ok(again.key == a.account.key and again.revision == a.account.revision, "still signed in after a restart")
+	again.free()
+	# Odd answers never break or lose anything
+	var stars: String = a.save.data["levels"]
+	for odd: Array in [[200, null], [200, {}], [200, 7], [500, {"exc": "x"}], [429, null], [200, {"revision": "x"}], [200, {"revision": NAN, "progress": 7}], [200, {"revision": 1e30, "progress": {"levels": 5, "coins": "many", "villains": [1], "unlocked_cars": {"a": 1}, "best_time_ms": -4}}],
+			[200, {"revision": 3.0, "progress": {"levels": "9999999999", "bow": "yes", "coins": NAN}}], [400, {"no": "odd progress"}]]:
+		cloud.bent = odd
+		a.account._agreed = ""
+		a.account._next = 0.0
+		wait(a, 20.0)
+		ok(a.account.key != "" and a.account.revision >= 0, "survives %s" % [odd])
+		for i in stars.length():
+			ok(a.save.level_stars(i) >= stars[i].to_int() and a.save.level_stars(i) <= 3, "no star is lost")
+		a.save.mend()
+	cloud.bent = null
+	wait(a, 700.0)
+	ok(not a.account.trouble, "well again")
+	# Google's logo on the menu
+	a.account.open = false
+	a._go_home()
+	a.queue_redraw()
+	await process_frame
+	await process_frame
+	ok(a.account._logo != null and a.tap_buttons.has("cloud_open") and a.tap_buttons["cloud_open"].size.y >= 44.0, "the logo is there and can be tapped")
+	# The panel: big enough, apart, and nothing behind it
+	for tall: float in [960.0, 1200.0]:
+		root.size = Vector2i(540, int(tall))
+		for mode: String in ["out", "waiting", "in", "sure", "gone"]:
+			var k: String = b.account.key
+			b.account.open = true
+			b.account.key = k if mode in ["in", "sure"] else ""
+			b.account.secret = "ab".repeat(32) if mode == "waiting" else ""
+			b.account.sure = mode == "sure"
+			b.account.gone = mode == "gone"
+			b.queue_redraw()
+			await process_frame
+			await process_frame
+			var rects: Array = b.tap_buttons.values()
+			ok(rects.size() == (2 if mode in ["out", "gone"] else 3) and not b.tap_buttons.has("start"), "%s: the panel stands alone (%s)" % [mode, b.tap_buttons.keys()])
+			for i in rects.size():
+				ok(Rect2(0, 0, 540, b._vp().y).encloses(rects[i]) and rects[i].size.y >= 44.0, "it fits")
+				for j in i:
+					ok(not rects[i].intersects(rects[j]), "apart")
+			b.account.key = k
+	b.account.secret = ""
+	b.account.gone = false
+	b.account.sure = false
+	# Signing out keeps the stars here
+	stars = a.save.data["levels"]
+	a.account.tap("cloud_out")
+	ok(a.account.key == "" and a.save.data["levels"] == stars and cloud.keys.size() == 1, "signed out, stars stay")
+	for file: String in ["account.json", "account.json.bak"]:
+		var said: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://a/" + file))
+		ok(typeof(said) == TYPE_DICTIONARY and said["key"] == "", "no key left in " + file)
+	wait(a, 60.0)
+	# Deleting asks once, needs a connection, and signs every device out
+	sign_in(cloud, a)
+	a.account.tap("cloud_yes")
+	ok(cloud.kept.has("ann"), "not without asking")
+	a.account.tap("cloud_delete")
+	cloud.up = false
+	a.account.tap("cloud_yes")
+	ok(a.account.key != "" and a.account.trouble and cloud.kept.has("ann"), "no connection: not deleted, and it says so")
+	cloud.up = true
+	a.account.tap("cloud_yes")
+	ok(a.account.key == "" and not cloud.kept.has("ann") and cloud.keys.is_empty(), "deleted")
+	b.save.set_level_stars(9, 1)
+	wait(b, 6.0)
+	ok(b.account.key == "" and b.account.gone and b.save.level_stars(9) == 1 and cloud.kept.is_empty(), "the other device is signed out and keeps its stars")
+	# Broken files
+	for junk: String in ["", "{", "[]", "{\"key\":7}", "{\"key\":\"xyz\",\"revision\":-4}", "{\"key\":\"%s\",\"revision\":\"a\"}" % "z".repeat(64)]:
+		for file: String in ["account.json", "account.json.bak"]:
+			var f := FileAccess.open("user://a/" + file, FileAccess.WRITE)
+			f.store_string(junk)
+			f.close()
+		var c = a.Account.new(a)
+		ok(c.key == "" and c.revision == 0, "signed out by a broken file")
+		c.free()
+	done(a)
+	done(b)
+
 func test_seasons() -> void:
 	var m := game(3)
 	var s: Object = m.save

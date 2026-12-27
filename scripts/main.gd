@@ -17,6 +17,7 @@ const PixelFont := preload("res://scripts/pixel_font.gd")
 const Duel := preload("res://scripts/duel.gd")
 const Audience := preload("res://scripts/audience.gd")
 const Updates := preload("res://scripts/updates.gd")
+const Account := preload("res://scripts/account.gd")
 const Robots := preload("res://scripts/robots.gd")
 const Guests := preload("res://scripts/guests.gd")
 const Scenes := preload("res://scripts/scenes.gd")
@@ -180,6 +181,7 @@ var sound_panel := false
 var slider_held := "" # the volume being dragged
 var slider_finger := -1
 var updates: Node # only in a released game
+var account: Node # only in a released game, and in tests
 var mph := false # the speedometer follows the country
 var boss_intro_timer := 0.0
 var boss_spawned := false
@@ -269,6 +271,9 @@ func _ready() -> void:
 	if not soaking and Updates.wanted():
 		updates = Updates.new()
 		add_child(updates)
+	if not soaking and Account.wanted():
+		account = Account.new(self)
+		add_child(account)
 
 	_read_safe_area()
 	_update_layout_metrics()
@@ -872,6 +877,8 @@ func _notification(what: int) -> void:
 				_close_sound()
 			elif gift != null and gift.open:
 				gift.close()
+			elif account != null and account.open:
+				account.close()
 			elif _accepts_thumb():
 				_pause()
 			elif state == State.TITLE:
@@ -892,6 +899,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if gift.open:
 		gift.input(event)
+		return
+	if account != null and account.open:
+		account.input(event)
 		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
@@ -1053,7 +1063,7 @@ func _handle_ui_tap(screen_pos: Vector2) -> bool:
 				"leave": # up to the page about the game
 					JavaScriptBridge.eval("window.location.assign(new URL('..', document.baseURI).href)")
 				_:
-					if gift.tap(str(id)):
+					if gift.tap(str(id)) or (account != null and account.tap(str(id))):
 						pass
 					elif str(id).begins_with("lvl_"):
 						_pick_level(str(id).substr(4).to_int())
@@ -1067,6 +1077,8 @@ func _process(delta: float) -> void:
 	_tick_done = false
 	intro = maxf(0.0, intro - minf(delta, MAX_STEP))
 	_tick(delta)
+	if account != null:
+		account.step(delta)
 	_check_health(delta)
 	queue_redraw()
 
@@ -2993,6 +3005,8 @@ func _draw() -> void:
 		_draw_sound_panel()
 	elif gift.open:
 		gift.draw_panel()
+	elif account != null and account.open:
+		account.draw_panel()
 
 func _draw_environment(pal: Dictionary) -> void:
 	var wb := _world_bounds()
@@ -4326,8 +4340,11 @@ func _draw_title_overlay(_pal: Dictionary) -> void:
 	_draw_button("start", Rect2(56.0, cy + 162.0, 292.0 if two_up else 428.0, 88.0), "RACE", CORAL, CREAM, INK, 44)
 	if two_up:
 		_draw_button("vs_open", Rect2(360.0, cy + 162.0, 124.0, 88.0), "2P", TEAL, CREAM, INK, 34)
-	_draw_sound_button(Rect2(190.0, cy + 274.0, 68.0, 60.0))
-	gift.draw_button(Rect2(282.0, cy + 274.0, 68.0, 60.0))
+	var aside := 46.0 if account != null else 0.0
+	_draw_sound_button(Rect2(190.0 - aside, cy + 274.0, 68.0, 60.0))
+	gift.draw_button(Rect2(282.0 - aside, cy + 274.0, 68.0, 60.0))
+	if account != null:
+		account.draw_button(Rect2(328.0, cy + 274.0, 68.0, 60.0))
 	_draw_version()
 	if updates != null and updates.newest != "": # one quiet line, no pop-up
 		var note := Rect2(130.0, cy + 350.0, 280.0, 48.0)
