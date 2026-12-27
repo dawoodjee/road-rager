@@ -1,0 +1,17 @@
+{
+	"version": 1,
+	"ads": [
+		{"id": "zap", "kind": "board", "picture": "zap.png"},
+		{"id": "goat_air", "kind": "board", "picture": "goat_air.png"},
+		{"id": "nap_co", "kind": "board", "picture": "nap_co.png"},
+		{"id": "oops_oil", "kind": "board", "picture": "oops_oil.png"},
+		{"id": "pluggy", "kind": "board", "picture": "pluggy.png"},
+		{"id": "your_ad", "kind": "board", "picture": "your_ad.png"},
+		{"id": "potholes", "kind": "poster", "picture": "potholes.png"},
+		{"id": "ms_tide", "kind": "poster", "picture": "ms_tide.png"},
+		{"id": "by_dot", "kind": "poster", "picture": "by_dot.png"},
+		{"id": "bumpers", "kind": "poster", "picture": "bumpers.png"},
+		{"id": "potholes_live", "kind": "screen", "picture": "potholes_live.png", "frames": 4},
+		{"id": "ms_tide_live", "kind": "screen", "picture": "ms_tide_live.png", "frames": 4}
+	]
+}

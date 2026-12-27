@@ -21,6 +21,7 @@ const Guests := preload("res://scripts/guests.gd")
 const Scenes := preload("res://scripts/scenes.gd")
 const Sprint := preload("res://scripts/sprint.gd")
 const Folk := preload("res://scripts/folk.gd")
+const Signs := preload("res://scripts/signs.gd")
 const Herd := preload("res://scripts/herd.gd")
 const Gift := preload("res://scripts/gift.gd")
 const Eras := preload("res://scripts/eras.gd")
@@ -67,6 +68,7 @@ var scenery # what stands beside the road, see scenery.gd
 var verge_cd := 0.0 # since the last thing you drove into beside the road
 var _was_off := false
 var guests # rare visitors, see guests.gd
+var signs # billboards, see signs.gd
 var folk # people beside and on the road, see folk.gd
 var herd # elephants, see herd.gd
 var gift: Gift
@@ -232,6 +234,7 @@ func _ready() -> void:
 	scenes = Scenes.new(self)
 	sprint = Sprint.new(self)
 	folk = Folk.new(self)
+	signs = Signs.new(self)
 	herd = Herd.new(self)
 	eras = Eras.new(self)
 	scenery = Scenery.new(self)
@@ -501,6 +504,7 @@ func _next_leg() -> void:
 	guests.plan_ahead()
 	sprint.plan_ahead()
 	folk.plan_ahead()
+	signs.plan_ahead()
 	eras.plan_ahead()
 	_enter_road()
 
@@ -620,6 +624,7 @@ func _start_run(run_seed := -1, classic := false, forever := false) -> void:
 	folk.start()
 	herd.start()
 	eras.start()
+	signs.start()
 	drag_throttle = 0.55
 	_release_pointer()
 	sfx.set_suspended(false)
@@ -764,6 +769,7 @@ func _go_home() -> void:
 	state = State.TITLE
 	sprint.phase = ""
 	folk.folk.clear()
+	signs.signs.clear()
 	herd.herd.clear()
 	eras.clear()
 	endless = false
@@ -1316,6 +1322,7 @@ func _step(delta: float) -> void:
 	guests.step(delta, px_per_sec * delta)
 	sprint.step(delta, px_per_sec * delta)
 	folk.step(delta, px_per_sec * delta)
+	signs.step(delta, px_per_sec * delta)
 	herd.step(delta, px_per_sec * delta)
 	eras.step(delta, px_per_sec * delta)
 	if duel.versus:
@@ -1444,6 +1451,7 @@ func _process_dying(delta: float) -> void:
 	guests.coast(dt, px_per_sec * dt)
 	sprint.coast(dt, px_per_sec * dt)
 	folk.coast(dt, px_per_sec * dt)
+	signs.coast(dt, px_per_sec * dt)
 	herd.coast(dt, px_per_sec * dt)
 	_update_fx(delta, px_per_sec)
 
@@ -1517,6 +1525,7 @@ func _roll_over_line(delta: float) -> void:
 	guests.coast(delta, px * delta)
 	sprint.coast(delta, px * delta)
 	folk.coast(delta, px * delta)
+	signs.coast(delta, px * delta)
 	herd.coast(delta, px * delta)
 	if fx_rng.randf() < 0.5:
 		var cols: Array[Color] = [Color("#22d3ee"), Color("#fb923c"), Color("#fde047"), Color("#f8fafc")]
@@ -2784,7 +2793,9 @@ func _draw() -> void:
 	shake_offset = Vector2(sx, sy)
 
 	_set_world_transform()
+	signs.fresh_picture()
 	_draw_environment(pal)
+	signs.draw()
 	_draw_emergency_scenes()
 	_off_bend()
 	_draw_skid_marks()

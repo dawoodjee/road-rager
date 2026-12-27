@@ -281,6 +281,13 @@ func _screen(r: Rect2, brand: int) -> void:
 			var pair: Array = [[Color("#ff8a5c"), Color("#7a3f8f")], [Color("#58d6d0"), Color("#2a5fa8")], [Color("#ffd166"), Color("#e8553f")]][-1 - brand]
 			m.draw_rect(line, (pair[0] as Color).lerp(pair[1], p))
 		return
+	if brand == 4: # this one is for the ad pack
+		var ad: Dictionary = m.signs.for_house((1 if r.position.x > 270.0 else 0) + int(roundf((r.position.y - m.coast_phase) / 212.0)))
+		if not ad.is_empty():
+			m.draw_rect(r.grow(7.0), Color(1.0, 0.9, 0.7, 0.13))
+			m.draw_rect(r.grow(3.0), INK)
+			m.signs.show_ad(r, ad)
+			return
 	var back: Color = [Color("#e8553f"), Color("#3f9fc4"), Color("#4a4590"), Color("#2aa394"), Color("#e9b94a")][brand]
 	m.draw_rect(r.grow(7.0), Color(back, 0.13))
 	m.draw_rect(r.grow(3.0), INK)

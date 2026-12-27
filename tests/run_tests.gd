@@ -55,6 +55,7 @@ func _initialize() -> void:
 		"folk": test_folk()
 		"legends": test_legends()
 		"trips": test_trips()
+		"signs": await test_signs()
 		"eras": test_eras()
 		"gift": await test_gift()
 		_: ok(false, "unknown suite '%s'" % suite)
@@ -121,7 +122,7 @@ func test_save() -> void:
 		for f in DirAccess.get_files_at(dir):
 			DirAccess.remove_absolute(dir + "/" + f)
 
-	var bad: Array[String] = ["", "null", "[1,2", "[]", "7", "{", "{\"coins\":null}", "{\"coins\":\"abc\",\"unlocked_cars\":5}", "{\"device_id\":7,\"best_score\":-50}",
+	var bad: Array[String] = ["{\"signs_seen\":[1]}", "{\"signs_seen\":{\"a\":\"x\",\"b\":-3,\"c\":4,\"d\":{}}}", "", "null", "[1,2", "[]", "7", "{", "{\"coins\":null}", "{\"coins\":\"abc\",\"unlocked_cars\":5}", "{\"device_id\":7,\"best_score\":-50}",
 		"{\"coins\":1e300,\"runs\":-1e300}", "{\"unlocked_cars\":[1,null,{}]}", "{\"selected_car\":\"nope\",\"style_mode\":\"nope\"}", "\u0001\u0002 junk", "{\"display_name\":\"" + "x".repeat(5000) + "\"}"]
 	for text in bad:
 		wipe.call()
@@ -3267,3 +3268,145 @@ func test_eras() -> void:
 			if cut in ["home", "boss", "restart", "leg", "numbers"]:
 				ok(m.eras.here == "" and not m.style_mode in m.Eras.TIMES, "%s: today again after %s (%s, was %s)" % [id, cut, m.style_mode, today])
 			done(m)
+
+# ─── BILLBOARDS ───────────────────────────────────────────────────────────────
+
+func test_signs() -> void:
+	var m := game()
+	var S = m.signs
+	ok(S.ads.size() == 12, "all ads are in the pack, got %d" % S.ads.size())
+	for ad: Dictionary in S.ads:
+		ok(ad["pic"] != null, "%s has its picture" % ad["id"])
+	for kind: String in S.SIZES:
+		ok(S.ads.any(func(a): return a["kind"] == kind), "there is a " + kind)
+	# Every ad gets its turn
+	var kinds: Array[String] = ["board", "poster"]
+	var had := {}
+	for i in 10:
+		had[S._draw_one(kinds)["id"]] = true
+	ok(had.size() == 10, "ten signs, ten different ads")
+
+	# Broken packs
+	var dir := "user://ads"
+	DirAccess.make_dir_recursive_absolute(dir)
+	var pack := dir + "/pack.json"
+	S.read(dir + "/nothing.json")
+	ok(S.ads.is_empty(), "no pack, no ads")
+	var junk: Array[String] = ["", "null", "[]", "{", "7", "{\"ads\":7}", "{\"ads\":[7,null,[],{}]}", "{\"ads\":[{\"id\":7,\"kind\":[]}]}", "{\"ads\":[{\"id\":\"a\",\"kind\":\"moon\"}]}", "{\"ads\":{\"id\":\"a\"}}"]
+	for text in junk:
+		var f := FileAccess.open(pack, FileAccess.WRITE)
+		f.store_string(text)
+		f.close()
+		S.read(pack)
+		ok(S.ads.is_empty(), "nothing from " + text)
+		m.signs.signs.clear()
+		m.signs.put(300.0)
+		m.queue_redraw()
+		await process_frame
+		await process_frame
+		ok(S.signs.size() == 1 and S.signs[0]["ad"]["id"] == "house", "our own sign instead, " + text)
+	var many: Array = [{"id": "gone", "until": "2020-01-01"}, {"id": "later", "from": "2090-01-01"}, {"id": "now", "from": "2026-01-01", "until": "2030-01-01", "picture": "../../secret.txt", "frames": 1e300},
+		{"id": "now", "kind": "poster"}, {"id": "x".repeat(300), "frames": -4, "picture": "none.png"}]
+	for i in 100:
+		many.append({"id": "n%d" % i, "picture": 5, "frames": "two"})
+	var f := FileAccess.open(pack, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"ads": many}))
+	f.close()
+	S.read(pack, "2027-01-01")
+	ok(S.ads.size() == S.MOST, "a pack is never too big, got %d" % S.ads.size())
+	ok(S.ads[0]["id"] == "now" and S.ads.filter(func(a): return a["id"] == "now").size() == 1, "dates are kept, and no ad twice")
+	ok(S.ads.all(func(a): return a["pic"] == null and a["frames"] >= 1 and a["frames"] <= 12 and a["id"].length() <= 24), "nothing odd gets through")
+	# Pictures of the wrong shape or size are not used
+	ok(S._picture("res://ads/zap.png", "board", 1) != null and S._picture("res://ads/zap.png", "poster", 1) == null and S._picture("res://ads/zap.png", "board", 4) == null, "a stretched picture is refused")
+	ok(S._picture("res://icon.png", "board", 1) == null and S._picture("res://ads/pack.json", "board", 1) == null, "so is one that is not an ad")
+	S.read(S.PACK)
+	m.queue_redraw()
+	await process_frame
+	done(m)
+
+	# On every road and every screen: one at a time, beside the road, whole on the screen, and it does come
+	var sizes: Array[Vector2i] = [Vector2i(540, 1170), Vector2i(540, 960), Vector2i(1600, 900)]
+	for size in sizes:
+		root.size = size
+		for lv in GD.road_count():
+			m = game(lv)
+			m.save.data["levels"] = "3".repeat(12)
+			m.level = lv
+			m._start_run(lv)
+			var came := 0
+			var over := 0
+			var cut := 0
+			var crowd := 0
+			var last := {}
+			for i in 60 * 45:
+				m.hearts = 5.0
+				m.energy = 90.0
+				m.invuln_timer = 1.0
+				m._process(DT)
+				crowd = maxi(crowd, m.signs.signs.size())
+				if not m.signs.signs.is_empty():
+					var one: Dictionary = m.signs.signs[0]
+					if not is_same(one, last):
+						came += 1
+						last = one
+					var r: Rect2 = m.signs.rect_of(one)
+					r.position.x += m.bend_at(float(one["y"]))
+					for y: float in [r.position.y, r.get_center().y, r.end.y]:
+						over += int(r.position.x < m.ROAD_RIGHT + m.bend_at(y) + 2.0)
+					cut += int(r.end.x > m.W + m._ox() + 0.5)
+			var name := "%s on %s" % [GD.road(lv)["name"], size]
+			ok(crowd <= 1, name + ": one at a time")
+			ok(over == 0, name + ": never over the road (%d)" % over)
+			ok(cut == 0, name + ": never cut off (%d)" % cut)
+			var looks: Array = GD.road(lv).get("lands", [GD.road(lv)["look"]])
+			if not looks.any(func(l): return GD.STYLES[l].get("land", "beach") in ["tunnel", "avenue", "square"]):
+				ok(came >= 1, name + ": a sign came by")
+			ok(m.repairs == 0, name + ": without repairs")
+			done(m)
+	root.size = Vector2i(540, 960)
+
+	# With or without signs, the race is the same
+	var ends: Array = []
+	for i in 2:
+		m = game(91)
+		for k in 60 * 40:
+			m.hearts = 5.0
+			m.energy = 90.0
+			m.player_vx += sin(k * 0.05) * 30.0
+			if i == 1:
+				m.signs.next = INF
+			m._process(DT)
+		ends.append([m.distance, m.score, m.player_x, m.near_misses, m.takedowns, m.rng.state])
+		done(m)
+	ok(ends[0] == ends[1], "signs change nothing: %s" % [ends])
+
+	# Each one is counted once, when it was really in view, and kept
+	m = game(5)
+	m.signs.next = INF
+	m.signs.put(m._hud_h() + 100.0, m.signs.ads[0])
+	var id: String = m.signs.ads[0]["id"]
+	for i in 90:
+		if i % 3 == 0:
+			m.queue_redraw()
+			await process_frame
+		m.signs._count(DT)
+	ok(int(m.save.data["signs_seen"].get(id, 0)) == 1, "seen once: %s" % m.save.data["signs_seen"])
+	m.signs.signs[0]["y"] = -200.0
+	for i in 60:
+		m.queue_redraw()
+		await process_frame
+		m.signs._count(DT)
+		if i == 5:
+			m.signs.signs[0]["y"] = m._hud_h() + 20.0 # half behind the top bar
+	ok(int(m.save.data["signs_seen"].get(id, 0)) == 1, "a sign you can not see whole does not count")
+	m.save.save_data()
+	m.save.load_all()
+	ok(int(m.save.data["signs_seen"].get(id, 0)) == 1, "the count is kept")
+	ok(not JSON.stringify(m.save.sync_queue).contains("signs"), "and is not sent along")
+	m.signs.signs[0]["y"] = NAN
+	steps(m, 0.2)
+	ok(m.signs.signs.is_empty(), "a sign without a place goes away")
+	m.signs.put(300.0)
+	m._go_home()
+	ok(m.signs.signs.is_empty(), "no signs behind the menu")
+	done(m)

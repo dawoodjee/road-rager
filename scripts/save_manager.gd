@@ -39,6 +39,7 @@ const DEFAULTS := {
 	"total_takedowns": 0,
 	"duels": 0,
 	"duel_wins": 0,
+	"signs_seen": {}, # how often each billboard was properly seen, stays on the device
 	"unlocked_cars": ["volt_hatch", "pony_gt"],
 }
 
@@ -110,6 +111,13 @@ static func coerce(value: Variant, fallback: Variant) -> Variant:
 					if not out.has(item):
 						out.append(item)
 				return out
+		TYPE_DICTIONARY: # names with a count
+			var counts := {}
+			if typeof(value) == TYPE_DICTIONARY:
+				for k in value:
+					if typeof(k) == TYPE_STRING and (k as String).length() <= 24 and counts.size() < 80 and coerce(value[k], -1) != -1:
+						counts[k] = coerce(value[k], -1)
+			return counts
 	return fallback.duplicate() if typeof(fallback) == TYPE_ARRAY else fallback
 
 func load_all() -> void:
