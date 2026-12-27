@@ -50,7 +50,7 @@ func _initialize() -> void:
 		"verge": test_verge()
 		"guests": test_guests()
 		"goals": test_goals()
-		"scenes": test_scenes()
+		"scenes": await test_scenes()
 		"sprint": test_sprint()
 		"folk": test_folk()
 		"legends": test_legends()
@@ -2639,6 +2639,30 @@ func test_scenes() -> void:
 			m._pick_level(lv)
 			ok(not m.scenes.due(lv), "it plays once")
 			done(m)
+		# The product in the picture: from the pack, and with none, a stranger's or a broken one
+		var m := game(4)
+		var id: String = all[lv]["id"]
+		m.save.data["signs_seen"] = {}
+		m.scenes.start(lv)
+		m.state = m.State.SCENE
+		var mine: String = m.scenes.product.get("id", "")
+		ok(mine != "" and m.scenes.product["scene"] == id and m.scenes._name().length() <= 14, id + " has a product")
+		ok(int(m.save.data["signs_seen"].get(mine, 0)) == 1, "and it is counted once")
+		var good: Array = m.signs.ads.duplicate()
+		for pack: Array in [good, [], [{"id": "x", "kind": "product", "scene": id, "name": "NEW", "pic": null, "frames": 1}], good + [good.filter(func(a): return a["id"] == mine)[0].merged({"id": "sponsor", "name": ""}, true)]]:
+			m.signs.ads = pack
+			m.scenes.start(lv)
+			m.state = m.State.SCENE
+			ok(m.scenes._name() != "", "always a name")
+			for page in 4:
+				m.scenes.page = page
+				for i in 8:
+					m.scenes.step(0.4)
+					m.queue_redraw()
+					await process_frame
+		ok(m.scenes.product["id"] == "sponsor", "a sponsor takes the place of the joke")
+		ok(m.signs.put(300.0)["ad"]["kind"] != "product", "products stay off the road")
+		done(m)
 
 # A rival at the lights: fair, never in the way, and gone when it should be.
 func test_sprint() -> void:
@@ -3274,7 +3298,7 @@ func test_eras() -> void:
 func test_signs() -> void:
 	var m := game()
 	var S = m.signs
-	ok(S.ads.size() == 16, "all ads are in the pack, got %d" % S.ads.size())
+	ok(S.ads.size() == 20, "all ads are in the pack, got %d" % S.ads.size())
 	for ad: Dictionary in S.ads:
 		ok(ad["pic"] != null, "%s has its picture" % ad["id"])
 	for kind: String in S.SIZES:

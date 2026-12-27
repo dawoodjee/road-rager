@@ -16,6 +16,10 @@
 		{"id": "goat_banner", "kind": "banner", "picture": "goat_banner.png"},
 		{"id": "nap_banner", "kind": "banner", "picture": "nap_banner.png"},
 		{"id": "tide_banner", "kind": "banner", "picture": "tide_banner.png"},
-		{"id": "mom_banner", "kind": "banner", "picture": "mom_banner.png"}
+		{"id": "mom_banner", "kind": "banner", "picture": "mom_banner.png"},
+		{"id": "fog_cola", "kind": "product", "scene": "lab", "name": "FOG COLA", "picture": "fog_cola.png"},
+		{"id": "moo_ish", "kind": "product", "scene": "home", "name": "MOO-ISH", "picture": "moo_ish.png"},
+		{"id": "lair_cover", "kind": "product", "scene": "city", "name": "LAIR COVER", "picture": "lair_cover.png"},
+		{"id": "pharaoh_fries", "kind": "product", "scene": "tower", "name": "PHARAOH FRIES", "picture": "pharaoh_fries.png"}
 	]
 }

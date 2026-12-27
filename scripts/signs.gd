@@ -1,6 +1,7 @@
 extends RefCounted
 
 # Signs beside the road: painted boards, posters, and glowing screens in the cities.
+# A product is not beside the road at all: it stands in one of the story scenes, see scenes.gd.
 # Now and then a small plane pulls a banner along the coast instead.
 # The view comes first: one or two on a whole road, never more.
 # What is on them comes from the ad pack, `ads/pack.json` with one picture for each ad. To change an ad, change its picture.
@@ -9,7 +10,7 @@ extends RefCounted
 # How often each was properly seen is counted on this device and sent nowhere.
 
 const PACK := "res://ads/pack.json"
-const SIZES := {"board": Vector2(64, 53), "poster": Vector2(54, 71), "screen": Vector2(52, 72), "banner": Vector2(130, 14)}
+const SIZES := {"board": Vector2(64, 53), "poster": Vector2(54, 71), "screen": Vector2(52, 72), "banner": Vector2(130, 14), "product": Vector2(48, 64)}
 const LARGEST := 1024 # dots along one side of a picture
 const MOST := 40 # ads in one pack
 const SEEN := 0.8 # seconds in full view before it counts
@@ -64,7 +65,7 @@ func _take(one: Dictionary, folder: String, today: String) -> void:
 	if (from != "" and today < from) or (until != "" and today > until):
 		return
 	var frames := clampi(int(one["frames"]), 1, 12) if typeof(one.get("frames")) == TYPE_FLOAT and is_finite(one["frames"]) else 1
-	ads.append({"id": id, "kind": kind, "pic": _picture(folder.path_join(_word(one, "picture").get_file()), kind, frames), "frames": frames})
+	ads.append({"id": id, "kind": kind, "scene": _word(one, "scene").substr(0, 12), "name": _word(one, "name").to_upper().substr(0, 14), "pic": _picture(folder.path_join(_word(one, "picture").get_file()), kind, frames), "frames": frames})
 
 # The picture, or null when it is not there, cannot be read, is far too big, or has the wrong shape.
 func _picture(path: String, kind: String, frames: int) -> Texture2D:
@@ -185,9 +186,7 @@ func _count(delta: float) -> void:
 		_view[id] = t + delta
 		if t + delta >= SEEN:
 			_view[id] = -1.0
-			var seen: Dictionary = m.save.data["signs_seen"] # written with the result of the race
-			if seen.has(id) or seen.size() < MOST * 2:
-				seen[id] = int(seen.get(id, 0)) + 1
+			saw(id) # written with the result of the race
 
 # Whole on the screen, and below the top bar.
 func _in_view(box: Rect2) -> bool:
@@ -320,6 +319,18 @@ func house(r: Rect2) -> void:
 		m.draw_circle(c + Vector2(x, -2.0), 1.8, INK)
 	m.draw_arc(c, 6.0, 0.3, PI - 0.3, 8, INK, 2.0)
 	m._say(Vector2(r.position.x + 2.0, r.end.y - 5.0), "YOUR AD", HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 4.0, 10, INK)
+
+# What stands in this story scene, or nothing. The last one in the pack wins, so a sponsor goes below the joke it replaces.
+func product(scene: String) -> Dictionary:
+	for i in range(ads.size() - 1, -1, -1):
+		if ads[i]["kind"] == "product" and ads[i]["scene"] == scene and ads[i]["pic"] != null:
+			return ads[i]
+	return {}
+
+func saw(id: String) -> void:
+	var seen: Dictionary = m.save.data["signs_seen"]
+	if seen.has(id) or seen.size() < MOST * 2:
+		seen[id] = int(seen.get(id, 0)) + 1
 
 # One for a screen on a house in the city, or nothing when the pack has none.
 func for_house(id: int) -> Dictionary:

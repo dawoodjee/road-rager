@@ -2,7 +2,8 @@ extends RefCounted
 
 # Jr's story: a drawn scene after every third road, with a few lines to tap through.
 # Each one plays once, the first time you go on from that road.
-# "ad" is a made-up product somewhere in the picture. Real ones can take that place later.
+# One product stands in each picture as part of the story: in the drinks machine, on the breakfast table, on the big screen, in the beach kiosk.
+# It comes from the ad pack (kind "product"). "ad" is the name to show when the pack has none. No button, no link, no waiting.
 
 const INK := Color("#1a2340")
 const CREAM := Color("#fff3d6")
@@ -21,9 +22,9 @@ const SCENES := {
 		["THAT WAS A WALL.", "IT IS AN EXIT NOW."]]},
 	5: {"id": "home", "ad": "MOO-ISH MILK", "pages": [
 		["JR WENT HOME TO MISS DEMEANOR.", "MISS DEMEANOR WAS NOT HOME."],
-		["THE NOTE SAID: WE HAVE HER.", "ALSO, YOU ARE OUT OF MILK."],
+		["THE NOTE SAID: WE HAVE HER.", "ALSO, WE DRANK YOUR MILK."],
 		["THEY TOOK HIS BELOVED.", "THEY LEFT THE DISHES. MONSTERS."]]},
-	8: {"id": "city", "ad": "LAIR INSURANCE", "pages": [
+	8: {"id": "city", "ad": "LAIR COVER", "pages": [
 		["IN THE WICKED CITY, NO ONE", "IS INNOCENT. NOT EVEN BOB."],
 		["BOB: REASON FOR DESTRUCTION?", "JR: YES."],
 		["DESTRUCTION: JUSTIFIED.", "PLEASE KEEP YOUR RECEIPT."]]},
@@ -54,6 +55,7 @@ const VAN: Array[String] = [".KKKKKKKKKKKKKKKKKK.......", ".KNNNNNNNNNNNNNKAAAK.
 var m # the game
 var road := -1 # the scene after this road is playing
 var page := 0
+var product := {} # from the ad pack
 var t := 0.0 # since this page began
 var age := 0.0 # since the scene began
 
@@ -69,6 +71,9 @@ func start(level: int) -> void:
 	page = 0
 	t = 0.0
 	age = 0.0
+	product = m.signs.product(str(SCENES[level]["id"])) if SCENES.has(level) else {}
+	if not product.is_empty():
+		m.signs.saw(product["id"])
 	m.save.see_scene(level)
 	m.sfx.set_music(m.SoundFX.MusicMode.SCENIC)
 
@@ -160,9 +165,21 @@ func _car(x: float, floor_y: float, flip := false) -> void:
 	m.draw_rect(Rect2(x + 8.0, floor_y - 4.0, 166.0, 9.0), Color(INK, 0.35))
 	_sprite(rows, Vector2(x, floor_y - 63.0), 7.0, flip)
 
-func _sign(rect: Rect2, bg: Color, fg: Color) -> void:
+func _name() -> String:
+	return str(product["name"]) if str(product.get("name", "")) != "" else str(SCENES[road]["ad"])
+
+func _sign(rect: Rect2, bg: Color, fg: Color, size := 15) -> void:
 	m._pixel_box(rect, bg, INK, 3.0)
-	m._say(Vector2(rect.position.x + 6.0, rect.get_center().y + 7.0), str(SCENES[road]["ad"]), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 12.0, 15, fg)
+	m._say(Vector2(rect.position.x + 5.0, rect.get_center().y + float(size) * 0.47), _name(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 10.0, size, fg)
+
+# The product itself, standing on `foot`, or a plain parcel when there is no picture.
+func _show(foot: Vector2, high: float, tint := Color.WHITE) -> void:
+	var r := Rect2(foot.x - high * 0.375, foot.y - high, high * 0.75, high)
+	var pic: Texture2D = m.signs._sharp(product, 90.0) if not product.is_empty() else null
+	if pic != null:
+		m.draw_texture_rect(pic, r, false, tint)
+	else:
+		m._pixel_box(Rect2(r.position + r.size * Vector2(0.1, 0.35), r.size * Vector2(0.8, 0.65)), Color("#c99a62"), INK, 2.0)
 
 func _bands(pic: Rect2, cols: Array[Color], upto: float) -> void:
 	var h := upto / float(cols.size())
@@ -214,11 +231,16 @@ func _lab(pic: Rect2) -> void:
 			var fall := minf(1.0, t * 1.8)
 			m.draw_rect(Rect2(110.0 + float(k) * 38.0 + float(k % 3) * 9.0, ground - 150.0 * (1.0 - fall) + float(k % 4) * 13.0, 20.0, 11.0), Color("#c9634f") if k % 2 else Color("#a84c40"))
 		_person(DOCTOR, 420.0, ground + 34.0, true)
-	m._pixel_box(Rect2(20.0, ground - 158.0, 92.0, 176.0), CORAL, INK) # the drinks machine
-	m.draw_rect(Rect2(32.0, ground - 104.0, 46.0, 74.0), Color("#8fdcf0"))
-	for k in 6:
-		m.draw_rect(Rect2(37.0 + float(k % 3) * 13.0, ground - 96.0 + float(k / 3) * 34.0, 8.0, 20.0), [SUN, TEAL, CREAM][k % 3])
-	_sign(Rect2(14.0, ground - 146.0, 104.0, 30.0), CREAM, CORAL)
+	m.draw_rect(Rect2(20.0, ground + 14.0, 126.0, 8.0), Color(INK, 0.35))
+	m._pixel_box(Rect2(14.0, ground - 200.0, 124.0, 218.0), CORAL, INK) # the drinks machine, humming
+	m.draw_rect(Rect2(25.0, ground - 152.0, 102.0, 122.0), INK)
+	m.draw_rect(Rect2(28.0, ground - 149.0, 96.0, 116.0), Color("#c9f0f2") if fmod(age, 3.1) > 0.08 else Color("#8fc6cf"))
+	_show(Vector2(76.0, ground - 36.0), 108.0)
+	m.draw_colored_polygon(PackedVector2Array([Vector2(98.0, ground - 149.0), Vector2(112.0, ground - 149.0), Vector2(72.0, ground - 33.0), Vector2(58.0, ground - 33.0)]), Color(1, 1, 1, 0.22))
+	m.draw_rect(Rect2(40.0, ground - 20.0, 72.0, 22.0), INK)
+	_sign(Rect2(20.0, ground - 192.0, 112.0, 32.0), CREAM, Color("#c23b26"))
+	if page == 2 and t > 0.5: # the bang shakes one loose
+		_show(Vector2(76.0 + minf((t - 0.5) * 60.0, 76.0), ground + 46.0 - absf(sin(minf((t - 0.5) * 5.0, PI * 2.0))) * 16.0), 50.0)
 
 # 2. Home, by the sea, at sunset. The van leaves on the last page.
 func _home(pic: Rect2) -> void:
@@ -240,14 +262,19 @@ func _home(pic: Rect2) -> void:
 	m._pixel_box(Rect2(56.0, ground - 142.0, 78.0, 62.0), SUN, INK, 3.0) # dishes in the window
 	for k in 5:
 		m.draw_rect(Rect2(76.0 + float(k % 2) * 3.0, ground - 90.0 - float(k) * 7.0, 34.0, 5.0), CREAM if k % 2 else MIST)
-	_sign(Rect2(330.0, ground - 158.0, 180.0, 52.0), CREAM, Color("#34508a"))
-	m.draw_rect(Rect2(350.0, ground - 106.0, 8.0, 100.0), INK)
-	m.draw_rect(Rect2(482.0, ground - 106.0, 8.0, 100.0), INK)
+	m.draw_rect(Rect2(372.0, ground - 58.0, 8.0, 54.0), INK) # breakfast for two, not eaten
+	m.draw_rect(Rect2(490.0, ground - 58.0, 8.0, 54.0), INK)
+	m._pixel_box(Rect2(356.0, ground - 74.0, 158.0, 14.0), CREAM, INK, 3.0)
+	_show(Vector2(436.0, ground - 74.0), 104.0)
+	for x: float in [378.0, 484.0]:
+		m.draw_rect(Rect2(x - 13.0, ground - 80.0, 26.0, 5.0), INK)
+		m.draw_rect(Rect2(x - 11.0, ground - 80.0, 22.0, 3.0), MIST)
+	_sign(Rect2(364.0, ground - 58.0, 142.0, 32.0), CREAM, Color("#34508a"), 14)
 	_person(JR, 254.0, ground + 30.0, page == 1)
 	if page == 1: # the note
-		m._pixel_box(Rect2(318.0, ground - 66.0, 46.0, 54.0), CREAM, INK, 2.0)
+		m._pixel_box(Rect2(312.0, ground + 2.0, 46.0, 54.0), CREAM, INK, 2.0)
 		for k in 4:
-			m.draw_rect(Rect2(326.0, ground - 56.0 + float(k) * 10.0, 30.0 if k < 3 else 16.0, 3.0), INK)
+			m.draw_rect(Rect2(320.0, ground + 12.0 + float(k) * 10.0, 30.0 if k < 3 else 16.0, 3.0), INK)
 	if page == 2:
 		var x := 340.0 + pow(clampf(t - 1.0, 0.0, 6.0), 2.0) * 40.0
 		_sprite(VAN, Vector2(x, ground - 4.0), 7.0)
@@ -277,7 +304,16 @@ func _city(pic: Rect2) -> void:
 	var head := worm[29]
 	m.draw_colored_polygon(PackedVector2Array([head + Vector2(-4.0, -16.0), head + Vector2(34.0, -6.0), head + Vector2(16.0, 2.0), head + Vector2(32.0, 11.0), head + Vector2(-4.0, 14.0)]), Color(Color("#58e08a"), glow))
 	m.draw_rect(Rect2(head + Vector2(6.0, -9.0), Vector2(5.0, 5.0)), CORAL)
-	_sign(Rect2(262.0, y + 116.0, 216.0, 40.0), INK, Color(Color("#58e08a"), glow))
+	m.draw_rect(Rect2(284.0, y + 236.0, 10.0, 96.0), INK) # the big screen
+	m.draw_rect(Rect2(460.0, y + 236.0, 10.0, 96.0), INK)
+	m.draw_rect(Rect2(230.0, y + 98.0, 294.0, 156.0), Color(Color("#58e08a"), 0.12 * glow))
+	m._pixel_box(Rect2(240.0, y + 106.0, 274.0, 138.0), Color("#123a3f"), INK, 4.0)
+	_show(Vector2(296.0, y + 236.0), 122.0, Color(1, 1, 1, 0.75 + 0.25 * glow))
+	var words := _name().split(" ", false)
+	for k in mini(words.size(), 3):
+		m._say(Vector2(346.0, y + 180.0 + (float(k) - float(mini(words.size(), 3) - 1) * 0.5) * 30.0), words[k], HORIZONTAL_ALIGNMENT_CENTER, 160.0, 20, Color(Color("#8ff0b4"), glow))
+	for k in 11:
+		m.draw_rect(Rect2(244.0, y + 112.0 + float(k) * 12.0, 266.0, 1.5), Color(INK, 0.16))
 	if page == 0:
 		_car(70.0, ground + 24.0)
 	else:
@@ -287,12 +323,12 @@ func _city(pic: Rect2) -> void:
 	m._say(Vector2(310.0, ground + 4.0), "BOB", HORIZONTAL_ALIGNMENT_CENTER, 180.0, 22, CREAM)
 	if page == 2: # stamped
 		var land := minf(1.0, t * 5.0)
-		m._pixel_box(Rect2(186.0, y + 178.0, 168.0, 108.0), CREAM, INK)
+		m._pixel_box(Rect2(48.0, y + 128.0, 168.0, 108.0), CREAM, INK)
 		for k in 3:
-			m.draw_rect(Rect2(204.0, y + 196.0 + float(k) * 12.0, 130.0 - float(k) * 24.0, 4.0), MIST)
+			m.draw_rect(Rect2(66.0, y + 146.0 + float(k) * 12.0, 130.0 - float(k) * 24.0, 4.0), MIST)
 		if land >= 1.0:
-			m._pixel_box(Rect2(196.0, y + 236.0, 148.0, 38.0), CREAM, CORAL, 3.0)
-			m._say(Vector2(200.0, y + 262.0), "JUSTIFIED", HORIZONTAL_ALIGNMENT_CENTER, 140.0, 16, CORAL)
+			m._pixel_box(Rect2(58.0, y + 186.0, 148.0, 38.0), CREAM, CORAL, 3.0)
+			m._say(Vector2(62.0, y + 212.0), "JUSTIFIED", HORIZONTAL_ALIGNMENT_CENTER, 140.0, 16, CORAL)
 
 # 4. The tower by the sea. She is already in the car.
 func _tower(pic: Rect2) -> void:
@@ -312,14 +348,20 @@ func _tower(pic: Rect2) -> void:
 	m.draw_circle(Vector2(115.0, y + 44.0), 13.0 + sin(age * 6.0) * 2.0, SUN)
 	for k in 7: # knotted sheets, out of the window
 		m.draw_rect(Rect2(108.0 + sin(age * 1.6 + float(k) * 0.4) * float(k) * 0.8, y + 126.0 + float(k) * 22.0, 12.0, 18.0), CREAM if k % 2 else CORAL)
-	_sign(Rect2(330.0, y + 176.0, 180.0, 46.0), SUN, INK)
-	m.draw_rect(Rect2(350.0, y + 222.0, 8.0, 100.0), INK)
-	m.draw_rect(Rect2(482.0, y + 222.0, 8.0, 100.0), INK)
+	m.draw_rect(Rect2(332.0, y + 336.0, 190.0, 8.0), Color(INK, 0.25)) # a kiosk on the sand
+	m._pixel_box(Rect2(338.0, y + 168.0, 172.0, 172.0), Color("#5a3b3a"), INK)
+	_show(Vector2(424.0, y + 292.0), 100.0)
+	m._pixel_box(Rect2(332.0, y + 290.0, 184.0, 50.0), CREAM, INK)
+	for k in 8:
+		m.draw_rect(Rect2(326.0 + float(k) * 24.5, y + 158.0, 24.5, 30.0), CORAL if k % 2 else CREAM)
+	m.draw_rect(Rect2(326.0, y + 154.0, 196.0, 5.0), INK)
+	m.draw_rect(Rect2(326.0, y + 187.0, 196.0, 3.0), Color(INK, 0.5))
+	_sign(Rect2(340.0, y + 298.0, 168.0, 34.0), SUN, INK)
 	var off := maxf(0.0, t - 3.4) if page == 2 else 0.0
 	var x := 290.0 + off * off * 90.0
 	if page < 2:
-		_person(JR, 186.0, ground + 40.0)
-		_person(MISS_D, 306.0, ground + 34.0, true)
+		_person(JR, 172.0, ground + 40.0)
+		_person(MISS_D, 262.0, ground + 34.0, true)
 	else: # both in the car, her at the wheel
 		_sprite(MISS_D.slice(0, 8), Vector2(x + 84.0, ground - 50.0), 5.0)
 		_sprite(JR.slice(0, 8), Vector2(x + 32.0, ground - 48.0), 5.0)
