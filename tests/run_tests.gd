@@ -3274,7 +3274,7 @@ func test_eras() -> void:
 func test_signs() -> void:
 	var m := game()
 	var S = m.signs
-	ok(S.ads.size() == 12, "all ads are in the pack, got %d" % S.ads.size())
+	ok(S.ads.size() == 16, "all ads are in the pack, got %d" % S.ads.size())
 	for ad: Dictionary in S.ads:
 		ok(ad["pic"] != null, "%s has its picture" % ad["id"])
 	for kind: String in S.SIZES:
@@ -3306,7 +3306,7 @@ func test_signs() -> void:
 		await process_frame
 		ok(S.signs.size() == 1 and S.signs[0]["ad"]["id"] == "house", "our own sign instead, " + text)
 	var many: Array = [{"id": "gone", "until": "2020-01-01"}, {"id": "later", "from": "2090-01-01"}, {"id": "now", "from": "2026-01-01", "until": "2030-01-01", "picture": "../../secret.txt", "frames": 1e300},
-		{"id": "now", "kind": "poster"}, {"id": "x".repeat(300), "frames": -4, "picture": "none.png"}]
+		{"id": "now", "kind": "poster"}, {"id": "x".repeat(300), "frames": -4, "picture": "none.png"}, {"id": "fly", "kind": "banner"}, {"id": "van", "kind": "van"}]
 	for i in 100:
 		many.append({"id": "n%d" % i, "picture": 5, "frames": "two"})
 	var f := FileAccess.open(pack, FileAccess.WRITE)
@@ -3316,6 +3316,7 @@ func test_signs() -> void:
 	ok(S.ads.size() == S.MOST, "a pack is never too big, got %d" % S.ads.size())
 	ok(S.ads[0]["id"] == "now" and S.ads.filter(func(a): return a["id"] == "now").size() == 1, "dates are kept, and no ad twice")
 	ok(S.ads.all(func(a): return a["pic"] == null and a["frames"] >= 1 and a["frames"] <= 12 and a["id"].length() <= 24), "nothing odd gets through")
+	ok(not S.take_off() and S.plane.is_empty(), "no plane without a banner")
 	# Pictures of the wrong shape or size are not used
 	ok(S._picture("res://ads/zap.png", "board", 1) != null and S._picture("res://ads/zap.png", "poster", 1) == null and S._picture("res://ads/zap.png", "board", 4) == null, "a stretched picture is refused")
 	ok(S._picture("res://icon.png", "board", 1) == null and S._picture("res://ads/pack.json", "board", 1) == null, "so is one that is not an ad")
@@ -3325,6 +3326,7 @@ func test_signs() -> void:
 	done(m)
 
 	# On every road and every screen: one at a time, beside the road, whole on the screen, and it does come
+	var flights := 0
 	var sizes: Array[Vector2i] = [Vector2i(540, 1170), Vector2i(540, 960), Vector2i(1600, 900)]
 	for size in sizes:
 		root.size = size
@@ -3338,12 +3340,27 @@ func test_signs() -> void:
 			var cut := 0
 			var crowd := 0
 			var last := {}
-			for i in 60 * 45:
+			var whole: bool = size == sizes[0] # one time the whole road, to count them
+			if not whole:
+				m.signs.next = 300.0
+			for i in 60 * (240 if whole else 45):
+				if m.state == m.State.WIN or m.distance >= m.stage_len:
+					break
 				m.hearts = 5.0
 				m.energy = 90.0
 				m.invuln_timer = 1.0
 				m._process(DT)
-				crowd = maxi(crowd, m.signs.signs.size())
+				crowd = maxi(crowd, m.signs.signs.size() + int(not m.signs.plane.is_empty()))
+				if not m.signs.plane.is_empty():
+					flights += 1
+					if not is_same(m.signs.plane, last):
+						came += 1
+						last = m.signs.plane
+					for k in 5:
+						var y: float = float(m.signs.plane["y"]) + m.signs.PLANE_LONG * 0.25 * float(k)
+						var x: float = m.ROAD_RIGHT + m.signs.PLANE_X + m.bend_at(y)
+						over += int(x - 18.0 < m.ROAD_RIGHT + m.bend_at(y))
+						cut += int(x + 7.0 > m.W + m._ox() + 0.5)
 				if not m.signs.signs.is_empty():
 					var one: Dictionary = m.signs.signs[0]
 					if not is_same(one, last):
@@ -3361,9 +3378,14 @@ func test_signs() -> void:
 			var looks: Array = GD.road(lv).get("lands", [GD.road(lv)["look"]])
 			if not looks.any(func(l): return GD.STYLES[l].get("land", "beach") in ["tunnel", "avenue", "square"]):
 				ok(came >= 1, name + ": a sign came by")
+			if whole:
+				ok(m.distance > m.stage_len * 0.9, name + ": driven to the end")
+				ok(came <= 2, name + ": a calm road, %d signs" % came)
 			ok(m.repairs == 0, name + ": without repairs")
 			done(m)
 	root.size = Vector2i(540, 960)
+
+	ok(flights > 0, "planes fly")
 
 	# With or without signs, the race is the same
 	var ends: Array = []
@@ -3406,7 +3428,28 @@ func test_signs() -> void:
 	m.signs.signs[0]["y"] = NAN
 	steps(m, 0.2)
 	ok(m.signs.signs.is_empty(), "a sign without a place goes away")
+	# A plane passes, is seen once, and leaves. One without a place goes away too
+	m.save.data["signs_seen"] = {}
+	m.traffic.clear()
+	ok(m.signs.take_off(), "a plane takes off")
+	var banner: String = m.signs.plane["ad"]["id"]
+	for i in 60 * 30:
+		if i % 6 == 0:
+			m.queue_redraw()
+			await process_frame
+		m.signs.coast(DT, 0.0)
+		m.signs._count(DT)
+		if m.signs.plane.is_empty():
+			break
+	ok(m.signs.plane.is_empty(), "and is gone after a while")
+	ok(m.save.data["signs_seen"] == {banner: 1}, "its banner was seen once: %s" % m.save.data["signs_seen"])
+	m.signs.take_off()
+	m.signs.plane["y"] = NAN
+	steps(m, 0.1)
+	ok(m.signs.plane.is_empty(), "a plane without a place goes away")
 	m.signs.put(300.0)
+	m.signs.take_off()
 	m._go_home()
+	ok(m.signs.plane.is_empty(), "no plane behind the menu")
 	ok(m.signs.signs.is_empty(), "no signs behind the menu")
 	done(m)

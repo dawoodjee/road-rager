@@ -770,6 +770,7 @@ func _go_home() -> void:
 	sprint.phase = ""
 	folk.folk.clear()
 	signs.signs.clear()
+	signs.plane = {}
 	herd.herd.clear()
 	eras.clear()
 	endless = false
@@ -2828,6 +2829,7 @@ func _draw() -> void:
 		duel.draw_missiles()
 		_off_bend()
 	scenery.draw_over(pal, _world_bounds())
+	signs.draw_plane()
 	_draw_finish_banner()
 	_off_bend()
 	_draw_smoke()

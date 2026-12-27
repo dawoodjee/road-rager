@@ -12,6 +12,10 @@
 		{"id": "by_dot", "kind": "poster", "picture": "by_dot.png"},
 		{"id": "bumpers", "kind": "poster", "picture": "bumpers.png"},
 		{"id": "potholes_live", "kind": "screen", "picture": "potholes_live.png", "frames": 4},
-		{"id": "ms_tide_live", "kind": "screen", "picture": "ms_tide_live.png", "frames": 4}
+		{"id": "ms_tide_live", "kind": "screen", "picture": "ms_tide_live.png", "frames": 4},
+		{"id": "goat_banner", "kind": "banner", "picture": "goat_banner.png"},
+		{"id": "nap_banner", "kind": "banner", "picture": "nap_banner.png"},
+		{"id": "tide_banner", "kind": "banner", "picture": "tide_banner.png"},
+		{"id": "mom_banner", "kind": "banner", "picture": "mom_banner.png"}
 	]
 }

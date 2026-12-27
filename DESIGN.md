@@ -87,7 +87,7 @@ Every car uses original parody branding (IP-safe & funnier!):
 4. **Hazard Telegraphing:** Upcoming oil slicks, potholes, construction cones, and lane-changing rivals flash a crisp **top-edge warning arrow** 1.2s before arrival.
 5. **Accessible Stage Progression:** Short **60–75s stages** with distinct biomes (**1. Coastal Highway**, **2. Pine Valley**, **3. Desert Bridge**, **4. Neon Dusk**). Reaching Stage 2 happens fast; chasing 3-star medals & car unlocks provides depth!
 6. **Multiplayer Path:**
-   - **0.2:** Live two-player races on the same Wi-Fi or over the internet. **0.3:** the same over Bluetooth.
+   - **0.2:** Live two-player races on the same Wi-Fi or over the internet.
    - **0.8:** Online scores, team war and challenge links. No ghost car.
 
 ## Controls Spec (A/B Built-In for Phone Testing)

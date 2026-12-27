@@ -8,7 +8,7 @@ Each iteration is a game you can hand to someone. The game stays on `0.x` until 
 |---|---|---|---|
 | 0.1 | Unbreakable | Today's game, solid on any screen, with 3 stars to chase | phone, Mac |
 | 0.2 | Head to head | 12 stages with a boss each, and races against a friend on the same Wi-Fi or over the internet | phone, Mac, web |
-| 0.3 | Billboards | In-world ads, Bluetooth races, and a link anyone can open | phone, web |
+| 0.3 | Billboards | A few calm billboards, products in the story scenes, and a link anyone can open | phone, web |
 | 0.4 | Garage | 8 cars that feel different and are hard to earn | phone, web |
 | 0.5 | Boss rush | Every boss has its own trick, stages have surprises and small missions | phone, web |
 | 0.6 | Alive | Traffic with character, weather, better sound and art | phone, web |
@@ -60,10 +60,10 @@ Each iteration is a game you can hand to someone. The game stays on `0.x` until 
 - **Tests:** two copies of the game race each other automatically with lag, lost messages, a drop-out mid-race, mismatched versions and junk data. Both must agree on the winner and neither may crash. Solo play must be unchanged.
 
 ### 0.3 Billboards
-- Roadside billboards, van sides, beach umbrellas and a plane towing a banner. See "In-world ads".
+- One or two billboards on a road, and now and then a plane towing a banner. The view comes first.
+- Product placement in the story scenes is the main place for ads. See "In-world ads".
 - Web version on a shareable link. iPhone and iPad players can add it to their home screen, so no Apple licence is needed.
-- Bluetooth races between two Android phones, with no Wi-Fi or signal needed. The one ready-made Godot add-on found is very new and takes 2 players, so it gets a trial first.
-- **Tests:** an ad never covers the road, a car, a pickup or the top bar. Broken, missing or oversized ad art falls back to a house ad. Ads change nothing about a race. The web build loads and plays in Chrome and Safari sizes. A dropped Bluetooth link ends the race politely.
+- **Tests:** an ad never covers the road, a car, a pickup or the top bar. Broken, missing or oversized ad art falls back to a house ad. Ads change nothing about a race. The web build loads and plays in Chrome and Safari sizes.
 
 ### 0.4 Garage
 - The 6 locked cars become real, each with its own shape, handling and one quirk.

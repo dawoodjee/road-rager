@@ -1,17 +1,23 @@
 extends RefCounted
 
 # Signs beside the road: painted boards, posters, and glowing screens in the cities.
+# Now and then a small plane pulls a banner along the coast instead.
+# The view comes first: one or two on a whole road, never more.
 # What is on them comes from the ad pack, `ads/pack.json` with one picture for each ad. To change an ad, change its picture.
 # A missing, broken or wrong picture never shows: a joke ad drawn right here takes its place.
 # They stand on the sea side, where no car can go. One at a time, never over the road, and they change nothing about a race.
 # How often each was properly seen is counted on this device and sent nowhere.
 
 const PACK := "res://ads/pack.json"
-const SIZES := {"board": Vector2(64, 53), "poster": Vector2(54, 71), "screen": Vector2(52, 72)}
+const SIZES := {"board": Vector2(64, 53), "poster": Vector2(54, 71), "screen": Vector2(52, 72), "banner": Vector2(130, 14)}
 const LARGEST := 1024 # dots along one side of a picture
 const MOST := 40 # ads in one pack
 const SEEN := 0.8 # seconds in full view before it counts
 const OFF := 13.0 # from the edge of the road to the frame
+const PLANE_X := 34.0 # its line, from the edge of the road: over the water, clear of the cars
+const PLANE_PACE := 85.0 # how fast it draws ahead of you, in screen pixels a second
+const PLANE_LONG := 172.0 # from its nose to the end of the banner
+const GAP := 0.42 # of the road, between one and the next
 const INK := Color("#1a2340")
 const CREAM := Color("#fff3d6")
 
@@ -20,6 +26,8 @@ var dice := RandomNumberGenerator.new()
 var ads: Array = [] # {id, kind, pic, frames, back}
 var signs: Array = [] # {y, ad}
 var next := 0.0
+var plane := {} # {y, ad} while one flies
+var _fly := false # the next one is a plane
 var _hat := {} # kind of place -> ads still to be shown before any comes back
 var _view := {} # id -> seconds in full view, below zero once it is counted
 var _now := {} # ids in full view in the last picture drawn
@@ -88,13 +96,17 @@ func _draw_one(kinds: Array[String]) -> Dictionary:
 func start() -> void:
 	dice.randomize() # no race depends on it, and everybody gets to see them all
 	signs.clear()
+	plane = {}
 	_view.clear()
 	_now.clear()
-	plan_ahead()
-	next = m.distance + dice.randf_range(420.0, 640.0)
+	next = m.distance + _road() * dice.randf_range(0.2, 0.4)
 
 func plan_ahead() -> void:
-	next = m.distance + dice.randf_range(500.0, 900.0)
+	next = m.distance + _road() * GAP
+
+# How long this road is, for spreading them out. An endless one counts as several.
+func _road() -> float:
+	return clampf(m.stage_len, 2000.0, 8000.0)
 
 func _land_ok() -> bool:
 	return m.eras.here == "" and not m.scenery.land(m._style()) in ["tunnel", "avenue", "square"]
@@ -121,19 +133,39 @@ func put(y: float, ad := {}) -> Dictionary:
 func step(delta: float, dy: float) -> void:
 	if not _land_ok():
 		signs.clear()
+		plane = {}
 	elif m.distance >= next:
 		var y: float = m._world_bounds().position.y - 20.0
 		var ahead: float = (m.player_y - y) / m.PX_PER_M
-		if signs.is_empty() and m.distance + ahead < m.stage_len - 30.0 and not is_finite(m.gate_y) and fits(y, "board"):
-			put(y)
-			next = m.distance + dice.randf_range(900.0, 1400.0)
+		var free: bool = signs.is_empty() and plane.is_empty() and m.distance + ahead < m.stage_len - 30.0 and not is_finite(m.gate_y)
+		if free and ((_fly and take_off()) or fits(y, "board")):
+			if plane.is_empty():
+				put(y)
+			_fly = dice.randf() < 0.28
+			next = m.distance + _road() * dice.randf_range(GAP, GAP + 0.1)
 		else:
 			next = m.distance + 25.0
 	coast(delta, dy)
 	if m.state == m.State.PLAYING:
 		_count(delta)
 
-func coast(_delta: float, dy: float) -> void:
+# A plane comes up from behind, when the pack has a banner for it.
+func take_off(ad := {}) -> bool:
+	if ad.is_empty():
+		if not ads.any(func(a): return a["kind"] == "banner" and a["pic"] != null):
+			return false
+		var kinds: Array[String] = ["banner"]
+		ad = _draw_one(kinds)
+	if ad["pic"] == null:
+		return false
+	plane = {"y": m._vp().y + 40.0, "ad": ad}
+	return true
+
+func coast(delta: float, dy: float) -> void:
+	if not plane.is_empty():
+		plane["y"] = float(plane["y"]) - PLANE_PACE * delta
+		if not float(plane["y"]) > m._world_bounds().position.y - PLANE_LONG - 40.0:
+			plane = {}
 	var bottom: float = m._world_bounds().end.y + 120.0
 	for i in range(signs.size() - 1, -1, -1):
 		signs[i]["y"] = float(signs[i]["y"]) + dy
@@ -177,6 +209,56 @@ func draw() -> void:
 		m._on_bend(float(one["y"]))
 		_stand(rect_of(one), one["ad"])
 	m._off_bend()
+
+# Above everything on the ground. The banner follows the coast like a ribbon, and reads from below.
+func draw_plane() -> void:
+	if plane.is_empty() or m.state == m.State.TITLE or m.state == m.State.MAP or m.state == m.State.LOBBY:
+		return
+	var x: float = m.ROAD_RIGHT + PLANE_X
+	var y := float(plane["y"])
+	var ad: Dictionary = plane["ad"]
+	var pic := _sharp(ad, SIZES["banner"].x)
+	var n := 13
+	var step_y: float = SIZES["banner"].x / float(n)
+	var tail := y + PLANE_LONG
+	for shade in 2: # first the shadow of all of it, then the thing itself
+		for k in n: # k counts from the end of the banner towards the plane
+			var at := Vector2(x + sin(m.wave_time * 3.0 - float(k) * 0.55) * 1.6, tail - step_y * (float(k) + 0.5))
+			m._on_bend(at.y)
+			m._set_world_transform(at + (Vector2(9.0, 13.0) if shade == 0 else Vector2.ZERO), -PI * 0.5)
+			var bit := Rect2(-step_y * 0.5 - 0.3, -7.0, step_y + 0.6, 14.0)
+			if shade == 0:
+				m.draw_rect(bit, Color(0, 0, 0, 0.13))
+			else:
+				m.draw_rect(bit.grow_individual(0.0, 1.5, 0.0, 1.5), INK)
+				m.draw_texture_rect_region(pic, bit, Rect2(float(pic.get_width()) * float(k) / float(n), 0.0, float(pic.get_width()) / float(n), pic.get_height()))
+		m._on_bend(y)
+		if shade == 1:
+			m.draw_line(Vector2(x, y + 12.0), Vector2(x, tail - SIZES["banner"].x), INK, 1.5)
+		_plane_body(Vector2(x, y) + (Vector2(9.0, 13.0) if shade == 0 else Vector2.ZERO), shade == 0)
+	m._on_bend(y + PLANE_LONG * 0.5)
+	if _in_view(Rect2(x - 7.0, tail - SIZES["banner"].x, 14.0, SIZES["banner"].x)):
+		_now[ad["id"]] = true
+	m._off_bend()
+
+func _plane_body(at: Vector2, shade: bool) -> void:
+	var dark := Color(0, 0, 0, 0.13)
+	if not shade:
+		m.draw_rect(Rect2(at + Vector2(-18.0, -7.0), Vector2(36.0, 10.0)), INK)
+		m.draw_rect(Rect2(at + Vector2(-8.5, 9.0), Vector2(17.0, 6.0)), INK)
+		m.draw_rect(Rect2(at + Vector2(-4.0, -14.0), Vector2(8.0, 29.0)), INK)
+	m.draw_rect(Rect2(at + Vector2(-16.5, -5.5), Vector2(33.0, 7.0)), dark if shade else Color("#ffc94d"))
+	if shade:
+		m.draw_rect(Rect2(at + Vector2(-3.0, -13.0), Vector2(6.0, 7.5)), dark)
+		m.draw_rect(Rect2(at + Vector2(-3.0, 1.5), Vector2(6.0, 12.0)), dark)
+		return
+	for side: float in [-16.5, 11.5]:
+		m.draw_rect(Rect2(at + Vector2(side, -5.5), Vector2(5.0, 7.0)), Color("#ff6b4a"))
+	m.draw_rect(Rect2(at + Vector2(-7.0, 10.5), Vector2(14.0, 3.0)), Color("#ff6b4a"))
+	m.draw_rect(Rect2(at + Vector2(-2.5, -12.5), Vector2(5.0, 26.0)), Color("#fff3d6"))
+	m.draw_rect(Rect2(at + Vector2(-2.0, -4.0), Vector2(4.0, 4.5)), Color("#3a4668"))
+	var spin: float = 8.0 * absf(cos(m.wave_time * 23.0))
+	m.draw_line(at + Vector2(-spin, -15.0), at + Vector2(spin, -15.0), Color(1, 1, 1, 0.75), 1.8)
 
 func _stand(r: Rect2, ad: Dictionary) -> void:
 	var foot := r.end.y + 13.0
