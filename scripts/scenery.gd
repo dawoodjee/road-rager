@@ -31,6 +31,18 @@ const PROPS := {
 	"dakar": {"baobab": 26, "pirogue": 24, "kiosk": 14, "bush": 24, "palm": 12},
 	"chalk": {"mushroom": 46, "chalkrock": 36, "tuft": 18},
 	"pinklake": {"saltheap": 44, "pirogue": 22, "tuft": 20, "baobab": 14},
+	"lion": {"tree": 34, "cotton": 12, "banana": 24, "palm": 18, "hut": 12},
+	"accra": {"pirogue": 26, "kente": 18, "casket": 14, "palm": 26, "bush": 16},
+	"lagos": {"danfo": 34, "stall": 28, "palm": 20, "bush": 18},
+	"limbe": {"banana": 30, "tree": 28, "lava": 20, "bush": 22},
+	"loango": {"tree": 26, "palm": 24, "bush": 24, "tuft": 16, "elephant": 10},
+	"luna": {"cactus": 34, "baobab": 24, "bush": 24, "chalkrock": 18},
+	"bones": {"whalebone": 20, "seal": 26, "tuft": 30, "rock": 24},
+	"home": {"daisies": 56, "cottage": 12, "sheep": 14, "bush": 18},
+	"stilts": {"stilthouse": 44, "pirogue": 26, "reeds": 30},
+	"bai": {"gorilla": 30, "tree": 28, "banana": 14, "bush": 18, "elephant": 10},
+	"ghost": {"ghosthouse": 46, "tuft": 32, "rock": 22},
+	"deadvlei": {"deadtree": 62, "oryx": 16, "tuft": 22},
 	"savanna": {"acacia": 36, "baobab": 10, "bush": 26, "zebra": 18, "giraffe": 10},
 	"tunnel": {"weed": 100},
 	"molten": {"lava": 60, "vent": 40},
@@ -113,6 +125,43 @@ func draw_left(pal: Dictionary, wb: Rect2) -> void:
 		"blue":
 			_paving(pal, wb, m.ROAD_LEFT - 26.0)
 			_houses(pal, wb, BLUES)
+		"lion", "limbe", "loango": # the forest comes down to the road
+			for i in 3:
+				_edge((pal["palm_dark"] as Color).darkened(0.09 * float(i)), m.ROAD_LEFT - 74.0 - 21.0 * float(i), 12.0, 0.046, float(i) * 2.1, wb)
+		"accra", "home":
+			for i in 2:
+				_edge((pal["sand_dune"] as Color).darkened(0.045 * float(i)), m.ROAD_LEFT - 50.0 - 40.0 * float(i), 16.0, 0.011, float(i) * 1.7, wb)
+		"lagos":
+			_paving(pal, wb, m.ROAD_LEFT - 24.0)
+			_edge(pal["sand_dune"], m.ROAD_LEFT - 84.0, 10.0, 0.014, 0.6, wb)
+		"luna": # rain has cut the hill into ribs, and every layer has its own colour
+			var layers: Array[Color] = [pal["rock"], Color("#dc9b80"), pal["rock_dark"], Color("#e8c3a4"), Color("#a9503f"), Color("#d98f72")]
+			for i in layers.size():
+				_edge(layers[i], m.ROAD_LEFT - 52.0 - 13.0 * float(i), 10.0, 0.029, float(i) * 0.42, wb)
+		"bones":
+			for i in 2:
+				_edge((pal["sand_dune"] as Color).darkened(0.03 * float(i)), m.ROAD_LEFT - 60.0 - 40.0 * float(i), 18.0, 0.008, float(i) * 2.1, wb)
+		"stilts": # the lake lies on this side too
+			_edge(pal["water_shallow"], m.ROAD_LEFT - 16.0, 4.0, 0.02, 0.0, wb)
+			_edge(pal["ocean_mid"], m.ROAD_LEFT - 27.0, 5.0, 0.02, 0.6, wb)
+			_ripples(pal, wb.position.x, m.ROAD_LEFT - 44.0 - m.passage.slid(), wb)
+		"bai": # a wet clearing with a stream, and the wall of the forest behind it
+			_edge(pal["sand_dune"], m.ROAD_LEFT - 40.0, 12.0, 0.013, 0.4, wb)
+			for i in 2:
+				_edge((pal["palm_dark"] as Color).darkened(0.09 * float(i)), m.ROAD_LEFT - 118.0 - 20.0 * float(i), 11.0, 0.05, float(i) * 2.1, wb)
+		"ghost":
+			_dunes(pal, wb, -1.0)
+		"deadvlei": # red dunes round a floor of white clay
+			_dunes(pal, wb, -1.0)
+			var pan := PackedVector2Array()
+			var back := PackedVector2Array()
+			for y: float in _rows(26.0, wb):
+				var wy: float = snappedf(y - m.coast_phase, 1.0)
+				pan.append(Vector2(m.ROAD_LEFT - 14.0 + m.bend_at(y) - m.passage.slid(), y))
+				back.append(Vector2(m.ROAD_LEFT - 74.0 - 16.0 * sin(wy * 0.013) + m.bend_at(y) - m.passage.slid(), y))
+			back.reverse()
+			pan.append_array(back)
+			m.draw_colored_polygon(pan, pal["rock"])
 		"savanna", "lake": # dry grass in soft bands
 			for i in 2:
 				_edge(pal["sand_dune"].darkened(0.05 * float(i + 1)), m.ROAD_LEFT - 52.0 - 34.0 * float(i), 15.0, 0.012, float(i) * 1.7, wb)
@@ -422,7 +471,7 @@ func draw_right(pal: Dictionary, wb: Rect2) -> void:
 			for y: float in _rows(34.0, wb):
 				m.draw_line(Vector2(x + m.bend_at(y), y), Vector2(x + 18.0 + m.bend_at(y), y), pal["sand_dune"], 2.0)
 			_buildings(pal, wb, x + 18.0, 1.0, 1.0 if land(pal) == "square" else 0.45)
-		"cliff", "city", "kaap", "table", "medina", "pines", "kasbah": # a low wall between the road and the drop
+		"cliff", "city", "kaap", "table", "medina", "pines", "kasbah", "lagos": # a low wall between the road and the drop
 			var stone: Color = pal["wall"]
 			m.strip(x - 2.0, 15.0, stone.darkened(0.45), wb)
 			for y: float in _rows(32.0, wb):
@@ -432,6 +481,19 @@ func draw_right(pal: Dictionary, wb: Rect2) -> void:
 			_blobs(pal, wb, 390.0, 34.0, 11.0, pal["rock"] if pal.has("rock") else stone, true)
 		"wrecks":
 			_ships(pal, wb)
+		"bones":
+			_blobs(pal, wb, 700.0, 40.0, 11.0, pal["rock"], true)
+			_ships(pal, wb, 2100.0)
+		"loango":
+			_hippos(pal, wb)
+		"lion", "limbe":
+			_blobs(pal, wb, 300.0, 42.0, 13.0, pal["rock"], true)
+		"luna":
+			_blobs(pal, wb, 420.0, 42.0, 12.0, pal["rock_dark"], true)
+		"home": # round granite, with cormorants
+			_blobs(pal, wb, 360.0, 42.0, 14.0, pal["rock"], true)
+		"stilts" when m.passage.inland() <= 0.0:
+			_town(pal, wb)
 		"ruins", "argan":
 			_blobs(pal, wb, 330.0, 42.0, 12.0, pal["rock_dark"], true)
 		"dakar":
@@ -470,8 +532,12 @@ func _stripes(col: Color, step: float, wb: Rect2, to_x: float) -> void:
 func _far_side(pal: Dictionary, wb: Rect2) -> void:
 	var late: float = (1.0 - m.passage.inland()) * (wb.end.x - m.ROAD_RIGHT + 60.0)
 	m.strip(m.ROAD_RIGHT - 2.0, 12.0, Color(pal["sand_wet"], m.passage.inland()), wb)
-	if land(pal) == "dunes":
+	if land(pal) in ["dunes", "ghost", "deadvlei"]:
 		_dunes(pal, wb, 1.0, late)
+		return
+	if land(pal) in ["forest", "bai"]: # trees on this side as well
+		for i in 3:
+			_edge((pal["palm_dark"] as Color).darkened(0.08 * float(i)), m.ROAD_RIGHT + 34.0 + 20.0 * float(i) + late, 11.0, 0.05, float(i) * 1.7, wb, 1.0)
 		return
 	if land(pal) == "blue": # the mountains behind the town
 		for i in 3:
@@ -521,9 +587,9 @@ func _blobs(pal: Dictionary, wb: Rect2, gap: float, off: float, r: float, col: C
 				m.draw_circle(c - Vector2(2.0, 2.0), r * b.z * 0.55, col.lightened(0.15))
 
 # Nouadhibou: old ships left in the shallows, every one a different rust.
-func _ships(pal: Dictionary, wb: Rect2) -> void:
-	for y: float in _rows(610.0, wb):
-		var id := roundf((y - m.coast_phase) / 610.0)
+func _ships(pal: Dictionary, wb: Rect2, gap := 610.0) -> void:
+	for y: float in _rows(gap, wb):
+		var id := roundf((y - m.coast_phase) / gap)
 		var jig := fposmod(sin(id * 12.9898) * 43758.5453, 1.0)
 		var at := Vector2(m.ROAD_RIGHT + 92.0 + 22.0 * jig, y + jig * 170.0)
 		at.x += m.bend_at(at.y)
@@ -548,6 +614,42 @@ func _ships(pal: Dictionary, wb: Rect2) -> void:
 			_box(turn, Rect2(-9.0, -54.0 + 26.0 * float(k), 18.0, 13.0), pal["ocean_azure"] if k != 1 else rust.darkened(0.5))
 		if absi(int(id)) % 2 == 0: # a gull has moved in
 			m.draw_circle(turn * Vector2(5.0, 20.0), 2.6, Color("#fffaf0"))
+
+# Ganvie: houses on legs out in the lake, and people who paddle to the neighbours.
+func _town(pal: Dictionary, wb: Rect2) -> void:
+	for y: float in _rows(128.0, wb):
+		var id := roundf((y - m.coast_phase) / 128.0)
+		var jig := fposmod(sin(id * 12.9898) * 43758.5453, 1.0)
+		var at := Vector2(m.ROAD_RIGHT + 74.0 + jig * 34.0 + m.bend_at(y), y + jig * 30.0)
+		if absi(int(id)) % 3 == 2:
+			_canoe(at + Vector2(0.0, sin(m.wave_time * 0.8 + id) * 5.0), 0.9, 0.5 - jig, pal)
+		else:
+			_on_legs(at, 0.95, int(id), pal)
+
+func _on_legs(at: Vector2, sc: float, id: int, pal: Dictionary) -> void:
+	var wall: Color = [Color("#e0875a"), Color("#58b0a8"), Color("#e6c264"), Color("#c96a6a")][absi(id) % 4]
+	m.draw_rect(Rect2(at + Vector2(-19.0, -13.0) * sc, Vector2(48.0, 42.0) * sc), Color(0.05, 0.15, 0.18, 0.22))
+	for p: Vector2 in [Vector2(-21, -19), Vector2(21, -19), Vector2(-21, 21), Vector2(21, 21)]:
+		m.draw_arc(at + p * sc, 4.5 * sc + sin(m.wave_time * 1.5 + float(id)), 0.0, TAU, 12, Color(pal["foam"], 0.5), 1.4)
+		m.draw_circle(at + p * sc, 2.6 * sc, INK)
+	m.draw_rect(Rect2(at + Vector2(-22.0, -20.0) * sc, Vector2(44.0, 42.0) * sc), Color("#8a6446")) # the deck
+	m.draw_rect(Rect2(at + Vector2(-17.0, -17.0) * sc, Vector2(34.0, 29.0) * sc), wall.darkened(0.3))
+	m.draw_rect(Rect2(at + Vector2(-17.0, -17.0) * sc, Vector2(34.0, 13.0) * sc), Color("#b9a184"))
+	m.draw_rect(Rect2(at + Vector2(-17.0, -4.0) * sc, Vector2(34.0, 13.0) * sc), Color("#9c8264"))
+	for k in 5:
+		m.draw_line(at + Vector2(-14.0 + 7.0 * float(k), -16.0) * sc, at + Vector2(-14.0 + 7.0 * float(k), 8.0) * sc, Color("#86704f"), 1.4)
+	m.draw_rect(Rect2(at + Vector2(-17.0, 9.0) * sc, Vector2(34.0, 5.0) * sc), wall)
+
+func _canoe(at: Vector2, sc: float, turned: float, pal: Dictionary) -> void:
+	var turn := Transform2D(turned, at)
+	m.draw_arc(at, 26.0 * sc, 0.4, 2.7, 12, Color(pal["foam"], 0.35), 2.0)
+	m.draw_colored_polygon(turn * PackedVector2Array([Vector2(0, -27) * sc, Vector2(5.5, -12) * sc, Vector2(5.5, 12) * sc, Vector2(0, 26) * sc, Vector2(-5.5, 12) * sc, Vector2(-5.5, -12) * sc]), Color("#5a3d2c"))
+	for k in 3: # tomatoes, greens and the one who paddles
+		_box(turn, Rect2(-3.6 * sc, (-14.0 + 9.0 * float(k)) * sc, 7.2 * sc, 6.0 * sc), [Color("#d8443a"), Color("#6aa84a"), Color("#e8b04a")][k])
+	m.draw_circle(turn * (Vector2(0.0, 16.0) * sc), 6.4 * sc, Color("#e8cf96"))
+	m.draw_circle(turn * (Vector2(0.0, 16.0) * sc), 2.4 * sc, Color("#c4a060"))
+	var dip := sin(m.wave_time * 2.2) * 5.0
+	m.draw_line(turn * (Vector2(3.0, 15.0) * sc), turn * (Vector2(15.0, 12.0 + dip) * sc), Color("#8a6446"), 2.0)
 
 # Goree, across the water from Dakar. Nothing here is a joke.
 func _island(pal: Dictionary, wb: Rect2) -> void:
@@ -647,6 +749,8 @@ func _glass(pal: Dictionary, x: float, wb: Rect2) -> void:
 
 # What is above the cars: the glass roof of the tunnel, and what swims over it.
 func draw_over(pal: Dictionary, wb: Rect2) -> void:
+	if pal.has("fog") and not m.state in [m.State.TITLE, m.State.MAP, m.State.LOBBY]:
+		_fog(wb)
 	if land(pal) != "tunnel" or m.state == m.State.TITLE or m.state == m.State.MAP or m.state == m.State.LOBBY:
 		return
 	var a: float = m.ROAD_LEFT - 12.0
@@ -665,6 +769,18 @@ func draw_over(pal: Dictionary, wb: Rect2) -> void:
 		var id := roundf((y - m.coast_phase) / 1500.0)
 		var at := Vector2(fposmod(m.wave_time * 46.0 + id * 260.0, 900.0) - 180.0, y + 60.0)
 		_shade_fish(at, 5.4)
+
+# The morning fog comes in from the sea in soft banks. It is thin over the road, so that you always see who is coming.
+func _fog(wb: Rect2) -> void:
+	var here: float = 1.0 - m.passage.inland()
+	for y: float in _rows(210.0, wb):
+		var id := roundf((y - m.coast_phase) / 210.0)
+		var jig := fposmod(sin(id * 12.9898) * 43758.5453, 1.0)
+		var x: float = m.ROAD_RIGHT + 96.0 + 26.0 * sin(m.wave_time * 0.25 + id) - 40.0 * jig
+		m.draw_set_transform(Vector2(x + m.bend_at(y), y + jig * 60.0), 0.0, Vector2(1.0, 0.5))
+		for k in 9: # many thin layers, so that no edge shows
+			m.draw_circle(Vector2.ZERO, 236.0 - 22.0 * float(k), Color(0.93, 0.95, 0.95, 0.026 * here))
+		m.draw_set_transform(Vector2.ZERO)
 
 func _shade_fish(at: Vector2, s: float) -> void:
 	var out := PackedVector2Array()
@@ -868,6 +984,163 @@ func draw_prop(kind: String, at: Vector2, sc: float, item: Dictionary, pal: Dict
 				m.draw_circle(at + Vector2(b.x, b.y) * sc, b.z * sc, Color("#d9cfd6"))
 				m.draw_circle(at + Vector2(b.x - 1.5, b.y - 1.5) * sc, b.z * 0.74 * sc, Color("#ffffff"))
 			m.draw_rect(Rect2(at + Vector2(-6.0, 11.0) * sc, Vector2(12.0, 6.0) * sc), Color("#8a5a3c"))
+		"cotton": # a giant cotton tree, older than the town
+			m.draw_circle(at + Vector2(14.0, 17.0) * sc, 27.0 * sc, shade)
+			m.draw_circle(at, 28.0 * sc, dark)
+			for k in 8:
+				m.draw_circle(at + Vector2.from_angle(TAU * float(k) / 8.0 + float(item["rot"])) * 18.0 * sc, 9.5 * sc, leaf.lerp(dark, 0.45 if k % 2 else 0.2))
+			m.draw_circle(at - Vector2(3.0, 4.0) * sc, 12.0 * sc, leaf)
+			m.draw_circle(at - Vector2(6.0, 7.0) * sc, 5.5 * sc, leaf.lightened(0.18))
+		"banana": # big torn leaves, and a bunch
+			m.draw_circle(at + Vector2(5.0, 7.0) * sc, 15.0 * sc, shade)
+			for k in 7:
+				var way := Vector2.from_angle(TAU * float(k) / 7.0 + float(item["rot"]) + sin(m.wave_time * 0.9 + float(k)) * 0.03)
+				var side := way.orthogonal()
+				m.draw_colored_polygon(PackedVector2Array([at, at + (way * 11.0 + side * 5.5) * sc, at + way * 24.0 * sc, at + (way * 11.0 - side * 5.5) * sc]), leaf if k % 2 else leaf.lerp(dark, 0.5))
+				m.draw_line(at, at + way * 21.0 * sc, leaf.lightened(0.28), 1.5)
+			for p: Vector2 in [Vector2(2, 1), Vector2(-2, 3), Vector2(1, 5)]:
+				m.draw_circle(at + p * sc, 2.6 * sc, Color("#ffd84a"))
+		"kente": # cloth drying on a line
+			for k in 2:
+				var r := Rect2(at + Vector2(-23.0 + 24.0 * float(k), -13.0 + sin(m.wave_time * 1.5 + float(k) * 1.4) * 1.5) * sc, Vector2(21.0, 26.0) * sc)
+				m.draw_rect(Rect2(r.position + Vector2(4.0, 5.0), r.size), shade)
+				m.draw_rect(r, [Color("#e8a21f"), Color("#c8372f")][(k + int(item["fronds"])) % 2])
+				for i in 3:
+					for j in 2:
+						m.draw_rect(Rect2(r.position + Vector2(2.0 + 10.0 * float(j), 2.0 + 8.4 * float(i)) * sc, Vector2(7.0, 5.4) * sc), [Color("#1f7a45"), INK, Color("#ffd84a")][(i + j + k) % 3])
+			m.draw_line(at + Vector2(-27.0, -13.5) * sc, at + Vector2(27.0, -13.5) * sc, INK, 1.8)
+		"casket": # a workshop that builds you a last ride in any shape you like
+			m.draw_rect(Rect2(at + Vector2(-20.0, -10.0) * sc, Vector2(46.0, 28.0) * sc), shade)
+			for x: float in [-15.0, 12.0]:
+				m.draw_rect(Rect2(at + Vector2(x, -12.0) * sc, Vector2(4.0, 26.0) * sc), Color("#8a5a3c"))
+			if int(item["fronds"]) == 6: # a fish
+				m.draw_colored_polygon(_shape(at, sc, [Vector2(-24, 0), Vector2(-12, -9), Vector2(8, -8), Vector2(16, -2), Vector2(26, -9), Vector2(26, 10), Vector2(16, 3), Vector2(8, 9), Vector2(-12, 9)] as Array[Vector2]), Color("#e0572f"))
+				m.draw_circle(at + Vector2(-15.0, -2.0) * sc, 3.0 * sc, Color("#fff3d6"))
+				m.draw_circle(at + Vector2(-15.0, -2.0) * sc, 1.4 * sc, INK)
+				for k in 3:
+					m.draw_arc(at + Vector2(-5.0 + 6.0 * float(k), 0.0) * sc, 5.0 * sc, -1.1, 1.1, 6, Color("#ffd84a"), 1.8)
+			else: # a racing car, of course
+				m.draw_rect(Rect2(at + Vector2(-24.0, -8.0) * sc, Vector2(48.0, 17.0) * sc), Color("#2f6fc4"))
+				m.draw_rect(Rect2(at + Vector2(-9.0, -5.5) * sc, Vector2(18.0, 12.0) * sc), INK)
+				m.draw_rect(Rect2(at + Vector2(-24.0, -1.0) * sc, Vector2(48.0, 3.0) * sc), Color("#fff3d6"))
+				for p: Vector2 in [Vector2(-17, -11), Vector2(10, -11), Vector2(-17, 8), Vector2(10, 8)]:
+					m.draw_rect(Rect2(at + p * sc, Vector2(8.0, 4.0) * sc), INK)
+		"danfo": # a yellow bus with two black stripes, waiting until it is full
+			var turn := Transform2D(float(item["rot"]) * 0.05 - 0.12, at)
+			_box(turn, Rect2(-11.0 * sc + 4.0, -22.0 * sc + 5.0, 23.0 * sc, 46.0 * sc), shade)
+			_box(turn, Rect2(-12.5 * sc, -23.0 * sc, 25.0 * sc, 47.0 * sc), INK)
+			_box(turn, Rect2(-10.5 * sc, -21.0 * sc, 21.0 * sc, 43.0 * sc), Color("#f7c21f"))
+			for x: float in [-10.5, 7.5]:
+				_box(turn, Rect2(x * sc, -21.0 * sc, 3.0 * sc, 43.0 * sc), INK)
+			_box(turn, Rect2(-7.0 * sc, -17.0 * sc, 14.0 * sc, 6.0 * sc), Color("#8fd0e0"))
+			for k in 3: # what does not fit inside goes on the roof
+				_box(turn, Rect2((-6.0 + 2.0 * float(k % 2)) * sc, (-6.0 + 8.4 * float(k)) * sc, 10.0 * sc, 6.4 * sc), [Color("#c96a3c"), Color("#4a8fc0"), Color("#7fae4a")][(k + int(item["fronds"])) % 3])
+		"stall": # a parasol with everything under it
+			m.draw_circle(at + Vector2(5.0, 7.0) * sc, 19.0 * sc, shade)
+			var tint: Color = [Color("#e0483a"), Color("#2f9e6e"), Color("#2f6fc4")][int(float(item["rot"]) * 10.0) % 3 if float(item["rot"]) > 0.0 else 0]
+			for k in 8:
+				var a := TAU * float(k) / 8.0
+				m.draw_colored_polygon(PackedVector2Array([at, at + Vector2.from_angle(a) * 19.0 * sc, at + Vector2.from_angle(a + TAU / 8.0) * 19.0 * sc]), tint if k % 2 else Color("#fff3d6"))
+			m.draw_circle(at, 2.6 * sc, INK)
+			for k in 4:
+				m.draw_circle(at + Vector2(-12.0 + 8.0 * float(k), 22.0) * sc, 3.4 * sc, [Color("#ff8a2c"), Color("#d8343f"), Color("#ffd84a"), Color("#6aa84a")][k])
+		"elephant":
+			m.herd.draw_one(at, 0.62 * sc, m.wave_time * 0.45 + float(item["rot"]))
+		"cactus": # a candelabra tree
+			m.draw_circle(at + Vector2(6.0, 8.0) * sc, 14.0 * sc, shade)
+			for k in 9:
+				var tip := at + Vector2.from_angle(TAU * float(k) / 9.0 + float(item["rot"])) * (10.0 + 4.0 * float(k % 2)) * sc
+				m.draw_line(at, tip, dark, 5.0 * sc)
+				m.draw_circle(tip, 4.0 * sc, dark)
+				m.draw_circle(tip - Vector2(1.0, 1.0) * sc, 2.5 * sc, leaf.lightened(0.1))
+			m.draw_circle(at, 5.0 * sc, leaf)
+		"whalebone": # ribs of a whale, and its long jaw
+			var turn := Transform2D(float(item["rot"]) * 0.2, at)
+			m.draw_line(turn * (Vector2(0.0, -27.0) * sc), turn * (Vector2(0.0, 24.0) * sc), Color("#b9ad98"), 5.0 * sc)
+			for k in 6:
+				var y := (-20.0 + 8.0 * float(k)) * sc
+				var w := (19.0 - absf(float(k) - 2.0) * 2.6) * sc
+				for side: float in [-1.0, 1.0]:
+					var rib := PackedVector2Array([turn * Vector2(0.0, y), turn * Vector2(side * w * 0.7, y - 1.0), turn * Vector2(side * w, y + 7.0 * sc)])
+					m.draw_polyline(PackedVector2Array([rib[0] + Vector2(3, 4), rib[1] + Vector2(3, 4), rib[2] + Vector2(3, 4)]), shade, 3.0)
+					m.draw_polyline(rib, Color("#fffaf0"), 3.4 * sc)
+			m.draw_circle(turn * (Vector2(0.0, -29.0) * sc), 6.5 * sc, Color("#fffaf0"))
+			m.draw_circle(turn * (Vector2(0.0, -29.0) * sc), 2.4 * sc, Color("#b9ad98"))
+		"seal": # a heap of them, none in a hurry
+			for k in 3:
+				var turn := Transform2D(float(item["rot"]) + float(k) * 1.9, at + Vector2(-11.0 + 11.0 * float(k), 8.0 * float(k % 2)) * sc)
+				var fur: Color = [Color("#5a4a44"), Color("#6f5a4e"), Color("#48403e")][k]
+				m.draw_colored_polygon(turn * PackedVector2Array([Vector2(-15, 0) * sc, Vector2(-7, -6) * sc, Vector2(5, -6) * sc, Vector2(13, 0) * sc, Vector2(5, 6) * sc, Vector2(-7, 6) * sc]), INK)
+				m.draw_colored_polygon(turn * PackedVector2Array([Vector2(-12, 0) * sc, Vector2(-6, -4.4) * sc, Vector2(4, -4.4) * sc, Vector2(11, 0) * sc, Vector2(4, 4.4) * sc, Vector2(-6, 4.4) * sc]), fur)
+				for side: float in [-1.0, 1.0]:
+					m.draw_line(turn * (Vector2(-12.0, 0.0) * sc), turn * (Vector2(-18.0, side * 4.0) * sc), INK, 2.4)
+				var nod := maxf(0.0, sin(m.wave_time * 0.8 + float(k) * 2.0 + float(item["rot"]))) * 2.0
+				m.draw_circle(turn * (Vector2(12.0 + nod, 0.0) * sc), 4.6 * sc, fur.lightened(0.12))
+				m.draw_circle(turn * (Vector2(15.5 + nod, 0.0) * sc), 1.4 * sc, INK)
+		"daisies": # a carpet of them, all looking at the sun
+			var tint: Color = [Color("#ff9a3c"), Color("#fffaf0"), Color("#d77ad0"), Color("#ffd23f")][int(fposmod(float(item["rot"]) * 7.0, 4.0))]
+			for k in 19:
+				var a := float(k) * 2.4
+				var p := at + Vector2(cos(a), sin(a) * 0.9) * 5.6 * sqrt(float(k)) * sc
+				m.draw_circle(p, 3.5 * sc, tint)
+				m.draw_circle(p, 1.3 * sc, Color("#7a4a1f") if k % 3 else Color("#ffd23f"))
+		"cottage": # white walls, black thatch, a chimney at each end
+			var r := Rect2(at - Vector2(23.0, 13.0) * sc, Vector2(46.0, 26.0) * sc)
+			m.draw_rect(Rect2(r.position + Vector2(5.0, 7.0), r.size), shade)
+			m.draw_rect(r, Color("#fffaf0"))
+			m.draw_rect(Rect2(r.position + Vector2(4.0, 2.0) * sc, Vector2(38.0, 11.0) * sc), Color("#5a5048"))
+			m.draw_rect(Rect2(r.position + Vector2(4.0, 13.0) * sc, Vector2(38.0, 9.0) * sc), Color("#463e38"))
+			for x: float in [0.0, 40.0]:
+				m.draw_rect(Rect2(r.position + Vector2(x, 9.0) * sc, Vector2(6.0, 8.0) * sc), Color("#e6dccb"))
+			m.draw_rect(Rect2(r.position + Vector2(20.0, 22.0) * sc, Vector2(7.0, 4.0) * sc), Color("#2f7fc4"))
+		"stilthouse":
+			_on_legs(at, sc, int(item["fronds"]) + int(float(item["rot"]) * 3.0), pal)
+		"reeds":
+			for k in 7:
+				var p := at + Vector2(-9.0 + 3.0 * float(k), 5.0 * float(k % 3)) * sc
+				m.draw_line(p, p + Vector2(sin(m.wave_time * 1.1 + float(k)) * 2.0 + 1.0, -15.0) * sc, leaf if k % 2 else dark, 2.2)
+			for p: Vector2 in [Vector2(-7, 12), Vector2(6, 14)]:
+				m.draw_circle(at + p * sc, 4.6 * sc, leaf)
+			m.draw_circle(at + Vector2(6.0, 14.0) * sc, 1.8 * sc, Color("#f6b6d0"))
+		"gorilla": # the silverback, his wife and somebody small, having lunch
+			for one: Vector3 in [Vector3(0, 0, 1.0), Vector3(-19, 11, 0.76), Vector3(13, 17, 0.46)]:
+				var c := at + Vector2(one.x, one.y) * sc
+				var s := one.z * sc
+				var munch := sin(m.wave_time * 3.0 + one.x) * 1.3
+				m.draw_circle(c + Vector2(4.0, 6.0) * s, 13.0 * s, shade)
+				for side: float in [-1.0, 1.0]:
+					m.draw_line(c + Vector2(side * 9.0, -3.0) * s, c + Vector2(side * 13.0, 10.0 + munch * side) * s, Color("#1f2026"), 7.0 * s)
+				m.draw_circle(c, 13.0 * s, Color("#1f2026"))
+				m.draw_circle(c + Vector2(0.0, -2.0) * s, 8.0 * s, Color("#a3a8ae") if one.z == 1.0 else Color("#34363e"))
+				m.draw_circle(c + Vector2(0.0, 9.0) * s, 7.6 * s, Color("#1f2026"))
+				m.draw_circle(c + Vector2(0.0, 11.5) * s, 4.8 * s, Color("#4a4650"))
+				for side: float in [-1.0, 1.0]:
+					m.draw_circle(c + Vector2(side * 2.0, 10.5) * s, 1.1 * s, Color("#fff3d6"))
+			m.draw_line(at + Vector2(11.0, 11.0) * sc, at + Vector2(20.0, 4.0) * sc, leaf.lightened(0.2), 3.0)
+		"ghosthouse": # sand up to the windows
+			var r := Rect2(at - Vector2(23.0, 18.0) * sc, Vector2(46.0, 35.0) * sc)
+			var wall: Color = [Color("#8fb8b0"), Color("#d8a28a"), Color("#c9c088")][int(fposmod(float(item["rot"]) * 5.0, 3.0))]
+			m.draw_rect(Rect2(r.position + Vector2(6.0, 8.0), r.size), shade)
+			m.draw_rect(r, wall.darkened(0.35))
+			m.draw_rect(Rect2(r.position + Vector2(2.0, 2.0) * sc, Vector2(42.0, 15.0) * sc), Color("#9a5a44"))
+			m.draw_rect(Rect2(r.position + Vector2(2.0, 17.0) * sc, Vector2(42.0, 12.0) * sc), Color("#824a3a"))
+			m.draw_rect(Rect2(r.position + Vector2(25.0, 5.0) * sc, Vector2(12.0, 10.0) * sc), INK) # a hole in the roof
+			m.draw_rect(Rect2(r.position + Vector2(2.0, 29.0) * sc, Vector2(42.0, 5.0) * sc), wall)
+			var heap := PackedVector2Array()
+			for p: Vector2 in [Vector2(-27, 20), Vector2(-25, -4), Vector2(-14, 2), Vector2(-4, 11), Vector2(8, 13), Vector2(20, 19), Vector2(26, 23)]:
+				heap.append(at + p * sc)
+			m.draw_colored_polygon(heap, pal["sand"])
+		"deadtree": # nine hundred years dead, and still standing
+			var wood := Color("#2f2624")
+			for go: Vector2 in [Vector2(5, 6), Vector2.ZERO]:
+				var col := shade if go != Vector2.ZERO else wood
+				var foot := at + Vector2(0.0, 12.0) * sc + go
+				var lean := Vector2(6.0 * sin(float(item["rot"]) * 3.0), -17.0) * sc
+				m.draw_line(foot, foot + lean, col, 5.5 * sc)
+				for p: Vector2 in [Vector2(-14, -10), Vector2(12, -12), Vector2(-3, -17), Vector2(16, -2)]:
+					var to := foot + lean + p * sc
+					m.draw_line(foot + lean, to, col, 3.2 * sc)
+					m.draw_line(to.lerp(foot + lean, 0.4), to.lerp(foot + lean, 0.4) + Vector2(p.y, -absf(p.x)) * 0.5 * sc, col, 2.0 * sc)
 		"baobab": # a fat trunk, roots for a crown
 			m.draw_circle(at + Vector2(11.0, 13.0) * sc, 15.0 * sc, shade)
 			for k in 7:

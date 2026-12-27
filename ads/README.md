@@ -17,7 +17,7 @@ Every sign in the game comes from `pack.json` and the pictures beside it. To cha
 - PNG, WebP or JPG, at most 1024 dots on a side. A missing, broken or stretched picture is replaced by a joke ad.
 - At most 60 ads. One line of text at most, or nobody can read it in passing.
 
-A `product` stands in one of the seven story scenes, as part of the story: `lab` (drinks machine), `home` (breakfast table), `city` (big screen), `tower` (beach kiosk), `cafe` (table), `goats` (tea stall), `island` (small billboard, never on the page about Gorée). `scene` says which, `name` is written on the prop, at most 14 letters. To place a sponsor, add a line below the joke with the same `scene`: the last one wins, and its `from` and `until` dates are kept.
+A `product` stands in one of the ten story scenes, as part of the story: `lab` (drinks machine), `home` (breakfast table), `city` (big screen), `tower` (beach kiosk), `cafe` (table), `goats` (tea stall), `island` (small billboard, never on the page about Gorée), `toll` (sold between the cars), `moon` (cool box), `dinner` (table). `scene` says which, `name` is written on the prop, at most 14 letters. To place a sponsor, add a line below the joke with the same `scene`: the last one wins, and its `from` and `until` dates are kept.
 
 The road stays calm: one or two signs on a whole road (`GAP` in `signs.gd`), nothing on cars or props. The main place for products is in the story scenes.
 

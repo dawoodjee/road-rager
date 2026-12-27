@@ -10,8 +10,8 @@ const INK := Color("#1a2340")
 const CREAM := Color("#fff3d6")
 const LEAPERS := 11
 const MELONS := 14
-const LEAP_LANDS: Array[String] = ["savanna", "gorge", "forest", "hills", "meadow", "desert", "kaap", "table", "karoo", "dunes", "ruins", "pines", "argan", "chalk"]
-const BALL_LANDS: Array[String] = ["beach", "white", "coconut", "salt", "pinklake"]
+const LEAP_LANDS: Array[String] = ["savanna", "gorge", "forest", "hills", "meadow", "desert", "kaap", "table", "karoo", "dunes", "ruins", "pines", "argan", "chalk", "luna", "home", "bai", "deadvlei"]
+const BALL_LANDS: Array[String] = ["beach", "white", "coconut", "salt", "pinklake", "accra", "limbe", "lion"]
 
 var m # the game
 var dice := RandomNumberGenerator.new()

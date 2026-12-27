@@ -3373,7 +3373,7 @@ func test_seasons() -> void:
 			m.distance = m.stage_len
 			ok(absf(m.bend_at(300.0)) < 0.01, "%s finishes straight" % road["name"])
 			m._go_home()
-	ok(tunes.has("MEDINA") and tunes.has("KORA"), "the music follows the coast: %s" % [tunes.keys()])
+	ok(tunes.has("MEDINA") and tunes.has("KORA") and tunes.has("HIGHLIFE") and tunes.has("HARBOUR"), "the music follows the coast: %s" % [tunes.keys()])
 	# An old save of twelve stops, five trips: nothing moves, and season 2 is waiting
 	s.data["levels"] = "33333333333331203"
 	ok(s.level_stars(12) == 3 and s.level_stars(13) == 1 and s.level_stars(14) == 2 and s.level_stars(17) == 0 and s.level_open(18) and not s.level_open(19), "old stars stay where they were")
@@ -3816,7 +3816,7 @@ func test_eras() -> void:
 func test_signs() -> void:
 	var m := game()
 	var S = m.signs
-	ok(S.ads.size() == 43, "all ads are in the pack, got %d" % S.ads.size())
+	ok(S.ads.size() == 51, "all ads are in the pack, got %d" % S.ads.size())
 	for ad: Dictionary in S.ads:
 		ok(ad["pic"] != null, "%s has its picture" % ad["id"])
 	for kind: String in S.SIZES:
@@ -3835,7 +3835,7 @@ func test_signs() -> void:
 		for k in 20:
 			var ad: Dictionary = S._draw_one(["board"] as Array[String])
 			home += 1 if land in ad["in"] else 0
-			ok(land in ad["in"] or (ad["in"].is_empty() and not land in ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "DJIBOUTI", "EGYPT", "ZAMBIA", "BOTSWANA", "LIBYA", "TUNISIA", "ALGERIA", "MOROCCO", "SENEGAL"]), "%s may hang in %s" % [ad["id"], land])
+			ok(land in ad["in"] or (ad["in"].is_empty() and not land in ["SOUTH AFRICA", "MOZAMBIQUE", "KENYA", "DJIBOUTI", "EGYPT", "ZAMBIA", "BOTSWANA", "LIBYA", "TUNISIA", "ALGERIA", "MOROCCO", "SENEGAL", "SIERRA LEONE", "GHANA", "NIGERIA", "CAMEROON", "GABON", "ANGOLA", "NAMIBIA", "BENIN", "CONGO"]), "%s may hang in %s" % [ad["id"], land])
 		ok(home == 20 or home == 0, "%s: all or none from here" % land)
 	m.level = 0
 
